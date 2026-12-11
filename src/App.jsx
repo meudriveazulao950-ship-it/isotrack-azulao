@@ -3,7 +3,7 @@ import {
   Search, CheckCircle2, Wifi, WifiOff,
   HardHat, ClipboardList, RotateCcw,
   Smartphone, Download, ChevronRight,
-  Plus, Calendar, Ruler, Layers
+  Plus, Calendar
 } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import {
@@ -30,7 +30,7 @@ if (isFirebaseConfigured) {
 }
 
 const ROLES = [
-  { id: 'encarregado', label: 'Encarregado de Campo', desc: 'Apontamento por metro linear (m) e etapas (Offline/Online)', canEdit: true, canSchedule: false, canRework: false },
+  { id: 'encarregado', label: 'Encarregado de Campo', desc: 'Apontamento rápido em metros (m) e etapas (Offline/Online)', canEdit: true, canSchedule: false, canRework: false },
   { id: 'supervisor', label: 'Supervisor de Campo', desc: 'Conferência de frentes, apontamento e validação', canEdit: true, canSchedule: true, canRework: true },
   { id: 'coordenador', label: 'Coordenador de Campo', desc: 'Gestão de frentes, programação semanal e retrabalho', canEdit: true, canSchedule: true, canRework: true },
   { id: 'planejamento', label: 'Planejamento & Controle', desc: 'Curva S, programação semanal, exportação CSV detalhada', canEdit: true, canSchedule: true, canRework: true },
@@ -54,7 +54,7 @@ const DEFAULT_FOREMEN = [
   'Encarregado 04 — Pipe Racks & BOP',
 ];
 
-// Weighted stages (30% Fab. Funilaria + 40% Isolamento Térmico + 30% Mont. Funilaria)
+// Weighted stages: 30% Fab. Funilaria + 40% Isolamento Térmico + 30% Mont. Funilaria
 function calcWeightedPct(fabPct, isoPct, montPct) {
   const f = Math.min(100, Math.max(0, Number(fabPct) || 0));
   const i = Math.min(100, Math.max(0, Number(isoPct) || 0));
@@ -81,7 +81,6 @@ function hydrateInitialScope() {
       areaM2: Number(r[9]) || 0,
       mes: r[10] || '-',
       pct: basePct,
-      // Stage breakdown (retrocompatible with existing %)
       pctFab: basePct,
       pctIso: basePct,
       pctMont: basePct,
@@ -97,7 +96,6 @@ function hydrateInitialScope() {
   });
 }
 
-// Ensure items loaded from older localStorage or Firestore have stage fields populated
 function normalizeItem(it) {
   const basePct = Number(it.pct) || 0;
   const comp = Number(it.comp) || 0;
@@ -177,12 +175,11 @@ export default function App() {
   const [activeWeek, setActiveWeek] = useState('146');
   const [visibleLimit, setVisibleLimit] = useState(60);
 
-  // Field update modal (Stage-based + Linear Meters)
+  // Ultra-Direct Field Modal State
   const [selectedItem, setSelectedItem] = useState(null);
-  const [entryMode, setEntryMode] = useState('METROS'); // 'METROS' | 'PCT'
-  const [fabVal, setFabVal] = useState(0);
-  const [isoVal, setIsoVal] = useState(0);
-  const [montVal, setMontVal] = useState(0);
+  const [fabPctInput, setFabPctInput] = useState(0);     // Always % (0 / 50 / 100)
+  const [isoInputVal, setIsoInputVal] = useState(0);     // Meters (if comp > 0) or % (if EQP/comp=0)
+  const [montInputVal, setMontInputVal] = useState(0);   // Meters (if comp > 0) or % (if EQP/comp=0)
   const [teamInput, setTeamInput] = useState('');
   const [obsInput, setObsInput] = useState('');
   const [toastMsg, setToastMsg] = useState('');
@@ -203,7 +200,6 @@ export default function App() {
     setTimeout(() => setToastMsg(''), 3800);
   };
 
-  // Monitor browser online/offline
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
@@ -215,7 +211,6 @@ export default function App() {
     };
   }, []);
 
-  // Save items, queue, logs to localStorage for instant offline persistence
   useEffect(() => {
     try {
       localStorage.setItem('isotrack_items_v2', JSON.stringify(items));
@@ -269,7 +264,7 @@ export default function App() {
     };
   }, []);
 
-  // Auto-flush pending offline queue when connection returns (saves both item state AND permanent audit log)
+  // Auto-flush pending offline queue when connection returns
   useEffect(() => {
     if (!effectiveOnline || pendingQueue.length === 0) return;
 
@@ -303,7 +298,7 @@ export default function App() {
         )
       );
       setPendingQueue([]);
-      showToast(`✅ ${queueCopy.length} movimento(s) sincronizado(s) e gravado(s) no histórico!`);
+      showToast(`✅ ${queueCopy.length} movimento(s) sincronizado(s) com a nuvem!`);
     };
 
     flushQueue();
@@ -335,13 +330,11 @@ export default function App() {
     localStorage.removeItem('isotrack_user_v2');
   };
 
-  // Areas list
   const uniqueAreas = useMemo(() => {
     const setA = new Set(items.map((i) => i.area).filter(Boolean));
     return ['TODAS', ...Array.from(setA).sort()];
   }, [items]);
 
-  // Global KPIs
   const kpis = useMemo(() => {
     let totalM2 = 0;
     let execM2 = 0;
@@ -396,7 +389,6 @@ export default function App() {
     };
   }, [items, activeWeek]);
 
-  // EAP breakdown
   const eapBreakdown = useMemo(() => {
     return EAP_PACKAGES.map((pkg) => {
       const matched = items.filter((it) =>
@@ -409,7 +401,6 @@ export default function App() {
     });
   }, [items]);
 
-  // Filtered list for Field tab
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((it) => {
@@ -427,7 +418,7 @@ export default function App() {
     });
   }, [items, searchQuery, filterType, filterArea, filterStatus, activeWeek]);
 
-  // Open Field Modal
+  // Open Ultra-Direct Field Modal
   const openFieldModal = (item) => {
     if (!user?.canEdit) {
       showToast('Perfil Gerência possui acesso somente leitura.');
@@ -435,70 +426,65 @@ export default function App() {
     }
     const norm = normalizeItem(item);
     setSelectedItem(norm);
-    const hasLinear = norm.tipoItem === 'TUB' && norm.comp > 0;
-    setEntryMode(hasLinear ? 'METROS' : 'PCT');
+    setFabPctInput(norm.pctFab);
 
+    const hasLinear = norm.tipoItem === 'TUB' && norm.comp > 0;
     if (hasLinear) {
-      setFabVal(Number(((norm.comp * norm.pctFab) / 100).toFixed(2)));
-      setIsoVal(Number(((norm.comp * norm.pctIso) / 100).toFixed(2)));
-      setMontVal(Number(((norm.comp * norm.pctMont) / 100).toFixed(2)));
+      setIsoInputVal(Number(((norm.comp * norm.pctIso) / 100).toFixed(2)));
+      setMontInputVal(Number(((norm.comp * norm.pctMont) / 100).toFixed(2)));
     } else {
-      setFabVal(norm.pctFab);
-      setIsoVal(norm.pctIso);
-      setMontVal(norm.pctMont);
+      setIsoInputVal(norm.pctIso);
+      setMontInputVal(norm.pctMont);
     }
 
     setTeamInput(norm.team || user.name);
     setObsInput(norm.obs || '');
   };
 
-  // Switch between Linear Meters (m) and Percentage (%) inside modal
-  const handleSwitchEntryMode = (newMode) => {
-    if (!selectedItem || newMode === entryMode) return;
-    const comp = selectedItem.comp || 0;
-    if (newMode === 'METROS' && comp > 0) {
-      setFabVal(Number(((comp * (Number(fabVal) || 0)) / 100).toFixed(2)));
-      setIsoVal(Number(((comp * (Number(isoVal) || 0)) / 100).toFixed(2)));
-      setMontVal(Number(((comp * (Number(montVal) || 0)) / 100).toFixed(2)));
-    } else if (newMode === 'PCT' && comp > 0) {
-      setFabVal(Math.min(100, Math.round(((Number(fabVal) || 0) / comp) * 1000) / 10));
-      setIsoVal(Math.min(100, Math.round(((Number(isoVal) || 0) / comp) * 1000) / 10));
-      setMontVal(Math.min(100, Math.round(((Number(montVal) || 0) / comp) * 1000) / 10));
-    }
-    setEntryMode(newMode);
-  };
-
-  // Live preview of stage percentages & weighted total inside modal
+  // Real-time calculation inside modal
   const modalPreview = useMemo(() => {
-    if (!selectedItem) return { pctFab: 0, pctIso: 0, pctMont: 0, mFab: 0, mIso: 0, mMont: 0, weightedPct: 0, execM2: 0 };
+    if (!selectedItem) {
+      return {
+        isLinear: false,
+        pctFab: 0, pctIso: 0, pctMont: 0,
+        mFab: 0, mIso: 0, mMont: 0,
+        weightedPct: 0, execM2: 0
+      };
+    }
     const comp = selectedItem.comp || 0;
-    let pctFab = 0, pctIso = 0, pctMont = 0, mFab = 0, mIso = 0, mMont = 0;
+    const isLinear = selectedItem.tipoItem === 'TUB' && comp > 0;
+    const pctFab = Math.min(100, Math.max(0, Number(fabPctInput) || 0));
+    const mFab = Math.round(((comp * pctFab) / 100) * 100) / 100;
 
-    if (entryMode === 'METROS' && comp > 0) {
-      mFab = Math.min(comp, Math.max(0, Number(fabVal) || 0));
-      mIso = Math.min(comp, Math.max(0, Number(isoVal) || 0));
-      mMont = Math.min(comp, Math.max(0, Number(montVal) || 0));
-      pctFab = Math.round((mFab / comp) * 1000) / 10;
+    let pctIso = 0, pctMont = 0, mIso = 0, mMont = 0;
+
+    if (isLinear) {
+      mIso = Math.min(comp, Math.max(0, Number(isoInputVal) || 0));
+      mMont = Math.min(comp, Math.max(0, Number(montInputVal) || 0));
       pctIso = Math.round((mIso / comp) * 1000) / 10;
       pctMont = Math.round((mMont / comp) * 1000) / 10;
     } else {
-      pctFab = Math.min(100, Math.max(0, Number(fabVal) || 0));
-      pctIso = Math.min(100, Math.max(0, Number(isoVal) || 0));
-      pctMont = Math.min(100, Math.max(0, Number(montVal) || 0));
-      mFab = Math.round(((comp * pctFab) / 100) * 100) / 100;
-      mIso = Math.round(((comp * pctIso) / 100) * 100) / 100;
-      mMont = Math.round(((comp * pctMont) / 100) * 100) / 100;
+      pctIso = Math.min(100, Math.max(0, Number(isoInputVal) || 0));
+      pctMont = Math.min(100, Math.max(0, Number(montInputVal) || 0));
+      mIso = 0;
+      mMont = 0;
     }
 
     const weightedPct = calcWeightedPct(pctFab, pctIso, pctMont);
     const execM2 = (selectedItem.areaM2 * weightedPct) / 100;
-    return { pctFab, pctIso, pctMont, mFab, mIso, mMont, weightedPct, execM2 };
-  }, [selectedItem, entryMode, fabVal, isoVal, montVal]);
+    return { isLinear, pctFab, pctIso, pctMont, mFab, mIso, mMont, weightedPct, execM2 };
+  }, [selectedItem, fabPctInput, isoInputVal, montInputVal]);
 
-  // Confirm Field Update (Offline or Online + Permanent Movement Log)
+  // Helper to add meters safely (+1m, +5m)
+  const addMeters = (currentVal, delta, maxComp) => {
+    const next = Math.min(maxComp, Math.max(0, (Number(currentVal) || 0) + delta));
+    return Number(next.toFixed(2));
+  };
+
+  // Confirm Field Update
   const handleConfirmFieldUpdate = async () => {
     if (!selectedItem) return;
-    const { pctFab, pctIso, pctMont, mFab, mIso, mMont, weightedPct } = modalPreview;
+    const { isLinear, pctFab, pctIso, pctMont, mFab, mIso, mMont, weightedPct } = modalPreview;
     const nowTs = Date.now();
     const fieldTime = new Date(nowTs).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const dateStr = new Date(nowTs).toLocaleDateString('pt-BR');
@@ -522,10 +508,9 @@ export default function App() {
       prev.map((it) => (it.id === selectedItem.id ? { ...it, ...payload } : it))
     );
 
-    const stageDetail =
-      selectedItem.tipoItem === 'TUB' && selectedItem.comp > 0
-        ? `Fab: ${mFab.toFixed(1)}m (${pctFab}%) | Isol: ${mIso.toFixed(1)}m (${pctIso}%) | Mont: ${mMont.toFixed(1)}m (${pctMont}%)`
-        : `Fab: ${pctFab}% | Isol: ${pctIso}% | Mont: ${pctMont}%`;
+    const stageDetail = isLinear
+      ? `Fab: ${pctFab}% | Isol: ${mIso.toFixed(2)}m (${pctIso}%) | Funil: ${mMont.toFixed(2)}m (${pctMont}%)`
+      : `Fab: ${pctFab}% | Isol: ${pctIso}% | Funil: ${pctMont}%`;
 
     const newLog = {
       id: logId,
@@ -559,16 +544,16 @@ export default function App() {
           setPendingQueue((prev) => [...prev, { logId, itemId: selectedItem.id, payload, logEntry: newLog }]);
         }
       }
-      showToast(`✅ Avanço ponderado de ${weightedPct}% gravado no histórico!`);
+      showToast(`✅ Avanço de ${weightedPct}% registrado com sucesso!`);
     } else {
       setPendingQueue((prev) => [...prev, { logId, itemId: selectedItem.id, payload, logEntry: newLog }]);
-      showToast(`📴 Salvo offline (${weightedPct}%). Subirá para a nuvem ao voltar o sinal.`);
+      showToast(`📴 Salvo offline (${weightedPct}%). Sincronizará ao voltar o sinal.`);
     }
 
     setSelectedItem(null);
   };
 
-  // Confirm Rework (by stage)
+  // Confirm Rework
   const handleConfirmRework = async () => {
     if (!reworkItem) return;
     if (!reworkReason.trim()) {
@@ -611,7 +596,7 @@ export default function App() {
       area: reworkItem.area,
       oldPct: reworkItem.pct,
       newPct: newWeighted,
-      stageDetail: `Motivo: ${reworkReason.trim()} (Fab ${fPct}% | Isol ${iPct}% | Mont ${mPct}%)`,
+      stageDetail: `Motivo: ${reworkReason.trim()} (Fab ${fPct}% | Isol ${iPct}% | Funil ${mPct}%)`,
       areaM2: reworkItem.areaM2,
       user: user.name,
       role: user.roleLabel,
@@ -661,14 +646,13 @@ export default function App() {
     }
   };
 
-  // Export CSV for Excel (including detailed stages & linear meters)
+  // Export CSV
   const handleExportCSV = () => {
     const header = [
       'ID', 'TIPO', 'TAG_LINHA_EQUIP', 'ISOMETRICO_DOC', 'AREA', 'MARCO',
       'PASTA_STH', 'DN', 'COMP_TOTAL_M', 'AREA_PREVISTA_M2',
-      'FAB_FUNILARIA_PCT', 'FAB_FUNILARIA_M',
-      'ISOLAMENTO_TERMICO_PCT', 'ISOLAMENTO_TERMICO_M',
-      'MONT_FUNILARIA_PCT', 'MONT_FUNILARIA_M',
+      'FAB_FUNILARIA_PCT', 'ISOLAMENTO_TERMICO_M', 'ISOLAMENTO_TERMICO_PCT',
+      'MONT_FUNILARIA_M', 'MONT_FUNILARIA_PCT',
       'AVANCO_PONDERADO_PCT', 'AREA_EXECUTADA_M2', 'SALDO_M2',
       'SEMANA_PROG', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBS'
     ];
@@ -680,9 +664,8 @@ export default function App() {
         it.id, it.tipoItem, `"${it.tag}"`, `"${it.iso}"`, `"${it.area}"`,
         `"${it.marco}"`, `"${it.pasta}"`, `"${it.dn}"`, it.comp.toFixed(2),
         it.areaM2.toFixed(2),
-        it.pctFab, it.mFab.toFixed(2),
-        it.pctIso, it.mIso.toFixed(2),
-        it.pctMont, it.mMont.toFixed(2),
+        it.pctFab, it.mIso.toFixed(2), it.pctIso,
+        it.mMont.toFixed(2), it.pctMont,
         it.pct, exec, saldo, it.semProg,
         `"${it.team}"`, `"${it.updatedBy}"`, `"${it.updatedAt}"`, `"${it.obs}"`
       ].join(';');
@@ -694,10 +677,9 @@ export default function App() {
     a.href = url;
     a.download = `IsoTrack_UTE_Azulao_Detalhado_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
-    showToast('📊 Planilha CSV detalhada (Etapas + Metros) exportada!');
+    showToast('📊 Planilha CSV detalhada (Metros + Etapas) exportada!');
   };
 
-  // Export Movement History CSV
   const handleExportLogsCSV = () => {
     const header = ['ID_MOVIMENTO', 'DATA_HORA_CAMPO', 'SINCRONIA_NUVEM', 'TIPO', 'TAG', 'AREA', 'DE_PCT', 'PARA_PCT', 'DETALHE_ETAPAS', 'USUARIO', 'PERFIL'];
     const rows = auditLogs.map((l) => [
@@ -726,7 +708,7 @@ export default function App() {
               <HardHat className="w-7 h-7" />
             </div>
             <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-amber-400">UTE Azulão 950 MW • v2.0 Etapas & Metros</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-amber-400">UTE Azulão 950 MW • v2.1 Campo Direto</span>
               <h1 className="text-xl font-extrabold text-white">IsoTrack Field</h1>
             </div>
           </div>
@@ -798,7 +780,7 @@ export default function App() {
 
           <div className="mt-4 pt-3 border-t border-slate-700/80 flex items-center justify-between text-[11px] text-slate-400">
             <span>Banco: {isFirebaseConfigured ? 'Firebase Nuvem Ativo' : 'Local + Fila Offline'}</span>
-            <span>v2.0 • Etapas (30/40/30)</span>
+            <span>v2.1 • Metros + Etapas</span>
           </div>
         </div>
       </div>
@@ -1012,22 +994,20 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Stage mini-pills */}
+                    {/* Clean Stage Summary */}
                     <div className="grid grid-cols-3 gap-1.5 mt-2.5 text-[10px]">
                       <div className="bg-slate-50 border border-slate-200/80 rounded-lg px-2 py-1">
-                        <span className="text-slate-400 block">Fab. Chapa (30%)</span>
-                        <strong className="text-slate-800">
-                          {hasLinear ? `${item.mFab.toFixed(1)}m (${item.pctFab}%)` : `${item.pctFab}%`}
-                        </strong>
+                        <span className="text-slate-400 block">Oficina (30%)</span>
+                        <strong className="text-slate-800">{item.pctFab}%</strong>
                       </div>
                       <div className="bg-slate-50 border border-slate-200/80 rounded-lg px-2 py-1">
-                        <span className="text-slate-400 block">Isolamento (40%)</span>
+                        <span className="text-slate-400 block">Isolam. (40%)</span>
                         <strong className="text-slate-800">
                           {hasLinear ? `${item.mIso.toFixed(1)}m (${item.pctIso}%)` : `${item.pctIso}%`}
                         </strong>
                       </div>
                       <div className="bg-slate-50 border border-slate-200/80 rounded-lg px-2 py-1">
-                        <span className="text-slate-400 block">Mont. Chapa (30%)</span>
+                        <span className="text-slate-400 block">Funilaria (30%)</span>
                         <strong className="text-slate-800">
                           {hasLinear ? `${item.mMont.toFixed(1)}m (${item.pctMont}%)` : `${item.pctMont}%`}
                         </strong>
@@ -1213,7 +1193,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Export Buttons */}
             <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="font-extrabold text-sm text-slate-900">Exportação para Planilha Mestra & Auditoria</h3>
@@ -1235,7 +1214,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* EAP Packages Progress */}
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
               <h3 className="font-extrabold text-sm text-slate-900">Avanço por Pacote Executivo (EAP 1.0 a 6.0)</h3>
               {eapBreakdown.map((pkg) => (
@@ -1256,7 +1234,6 @@ export default function App() {
               ))}
             </div>
 
-            {/* Live Feed of Field Movements (Persisted in Firestore) */}
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
               <div className="flex items-center justify-between mb-2">
                 <h3 className="font-extrabold text-sm text-slate-900">Histórico Permanente de Movimentos em Campo</h3>
@@ -1304,7 +1281,7 @@ export default function App() {
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
               <h2 className="font-extrabold text-base text-slate-900">Reabertura & Retrabalho Controlado por Etapa</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Selecione um item avançado ou concluído para ajustar individualmente Fabrication, Isolamento ou Funilaria devido a teste STH ou interferência.
+                Selecione um item avançado ou concluído para ajustar individualmente Oficina, Isolamento ou Funilaria devido a teste STH ou interferência.
               </p>
             </div>
 
@@ -1320,7 +1297,7 @@ export default function App() {
                         <span className="text-[10px] font-bold text-slate-500">{it.area}</span>
                         <h4 className="font-bold text-xs text-slate-900 truncate">{it.tag}</h4>
                         <span className="text-[11px] text-slate-500">
-                          Ponderado: <strong>{it.pct}%</strong> (Fab {it.pctFab}% | Isol {it.pctIso}% | Mont {it.pctMont}%)
+                          Ponderado: <strong>{it.pct}%</strong> (Ofic {it.pctFab}% | Isol {it.pctIso}% | Funil {it.pctMont}%)
                         </span>
                       </div>
                       <button
@@ -1407,16 +1384,18 @@ export default function App() {
         )}
       </main>
 
-      {/* ==================== FIELD UPDATE MODAL (STAGES + LINEAR METERS) ==================== */}
+      {/* ==================== ULTRA-DIRECT FIELD MODAL ==================== */}
       {selectedItem && (
         <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 overflow-y-auto">
-          <div className="bg-white w-full max-w-md rounded-2xl p-4 sm:p-5 shadow-2xl border border-slate-200 space-y-3.5 my-auto">
+          <div className="bg-white w-full max-w-md rounded-2xl p-4 sm:p-5 shadow-2xl border border-slate-200 space-y-3 my-auto">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-800">
-                  {selectedItem.tipoItem === 'EQP'
+                  {modalPreview.isLinear
+                    ? `Tubulação • Ø ${selectedItem.dn} • Total: ${selectedItem.comp.toFixed(2)} m`
+                    : selectedItem.tipoItem === 'EQP'
                     ? 'Equipamento Mecânico'
-                    : `Tubulação • Ø ${selectedItem.dn} • Comp: ${selectedItem.comp.toFixed(2)} m`}
+                    : 'Tubulação (Por %)'}
                 </span>
                 <span className="text-xs font-black text-slate-700">{selectedItem.areaM2.toFixed(2)} m²</span>
               </div>
@@ -1424,123 +1403,179 @@ export default function App() {
               <p className="text-xs text-slate-500">{selectedItem.area}</p>
             </div>
 
-            {/* Toggle: Metros Lineares (m) vs Percentual (%) for Pipes */}
-            {selectedItem.tipoItem === 'TUB' && selectedItem.comp > 0 && (
-              <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => handleSwitchEntryMode('METROS')}
-                  className={`py-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 transition ${
-                    entryMode === 'METROS'
-                      ? 'bg-slate-900 text-amber-400 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Ruler className="w-3.5 h-3.5" /> Por Metro Linear (m)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchEntryMode('PCT')}
-                  className={`py-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 transition ${
-                    entryMode === 'PCT'
-                      ? 'bg-slate-900 text-amber-400 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5" /> Por Percentual (%)
-                </button>
+            {/* 1. Fabricação Funilaria (1-tap quick buttons) */}
+            <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-bold text-slate-800">1. Fabricação Funilaria (Oficina)</span>
+                <span className="text-[10px] font-extrabold text-slate-500">Peso 30%</span>
               </div>
-            )}
-
-            {/* 3 Weighted Stages */}
-            <div className="space-y-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
-              {[
-                {
-                  key: 'fab',
-                  label: '1. Fabricação de Funilaria (Oficina)',
-                  weight: 'Peso 30%',
-                  val: fabVal,
-                  setter: setFabVal,
-                  pctDisplay: modalPreview.pctFab,
-                  mDisplay: modalPreview.mFab,
-                },
-                {
-                  key: 'iso',
-                  label: '2. Montagem Isolamento Térmico (Lã)',
-                  weight: 'Peso 40%',
-                  val: isoVal,
-                  setter: setIsoVal,
-                  pctDisplay: modalPreview.pctIso,
-                  mDisplay: modalPreview.mIso,
-                },
-                {
-                  key: 'mont',
-                  label: '3. Montagem Funilaria / Acabamento',
-                  weight: 'Peso 30%',
-                  val: montVal,
-                  setter: setMontVal,
-                  pctDisplay: modalPreview.pctMont,
-                  mDisplay: modalPreview.mMont,
-                },
-              ].map((st) => {
-                const isMetros = entryMode === 'METROS' && selectedItem.comp > 0;
-                const maxVal = isMetros ? selectedItem.comp : 100;
-                return (
-                  <div key={st.key} className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-slate-800">{st.label}</span>
-                      <span className="text-[10px] font-extrabold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
-                        {st.weight}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        max={maxVal}
-                        value={st.val}
-                        onChange={(e) => st.setter(e.target.value)}
-                        className="w-24 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-black text-center"
-                      />
-                      <span className="text-xs font-bold text-slate-500">
-                        {isMetros ? `/ ${selectedItem.comp.toFixed(2)} m` : '%'}
-                      </span>
-
-                      <button
-                        type="button"
-                        onClick={() => st.setter(maxVal)}
-                        className="ml-auto px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold"
-                      >
-                        100% ({isMetros ? `${selectedItem.comp.toFixed(1)}m` : 'Total'})
-                      </button>
-                    </div>
-
-                    <div className="text-[10px] text-slate-500">
-                      Equivale a <strong>{st.pctDisplay}%</strong>
-                      {selectedItem.comp > 0 ? ` (${st.mDisplay.toFixed(2)} m)` : ''}
-                    </div>
-                  </div>
-                );
-              })}
-
-              {/* Quick "Concluir Todas as 3 Etapas (100%)" button */}
-              <button
-                type="button"
-                onClick={() => {
-                  const fullVal = entryMode === 'METROS' && selectedItem.comp > 0 ? selectedItem.comp : 100;
-                  setFabVal(fullVal);
-                  setIsoVal(fullVal);
-                  setMontVal(fullVal);
-                }}
-                className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 text-xs font-extrabold transition"
-              >
-                ⚡ Marcar Todas as 3 Etapas como 100% Concluídas
-              </button>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[0, 50, 100].map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setFabPctInput(v)}
+                    className={`py-2 rounded-lg text-xs font-extrabold transition ${
+                      Number(fabPctInput) === v
+                        ? 'bg-slate-900 text-amber-400 shadow-xs'
+                        : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {v === 0 ? '0% (Pendente)' : v === 50 ? '50% (Parcial)' : '100% (Pronto)'}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {/* Weighted Total Result Banner */}
+            {/* 2. Montagem Isolamento Térmico (Direct Meters if linear, quick % if EQP) */}
+            <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800">2. Isolamento Térmico (Lã)</span>
+                <span className="text-[10px] font-extrabold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
+                  Peso 40% • {modalPreview.pctIso}%
+                </span>
+              </div>
+
+              {modalPreview.isLinear ? (
+                <>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max={selectedItem.comp}
+                      value={isoInputVal}
+                      onChange={(e) => setIsoInputVal(e.target.value)}
+                      className="w-24 bg-white border border-slate-300 rounded-lg px-2 py-2 text-sm font-black text-center"
+                    />
+                    <span className="text-xs font-bold text-slate-500 shrink-0">/ {selectedItem.comp.toFixed(2)} m</span>
+                    <div className="ml-auto flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setIsoInputVal((v) => addMeters(v, 1, selectedItem.comp))}
+                        className="px-2 py-2 rounded-lg bg-white border border-slate-300 text-[11px] font-extrabold text-slate-700 hover:bg-slate-100"
+                      >
+                        +1m
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsoInputVal((v) => addMeters(v, 5, selectedItem.comp))}
+                        className="px-2 py-2 rounded-lg bg-white border border-slate-300 text-[11px] font-extrabold text-slate-700 hover:bg-slate-100"
+                      >
+                        +5m
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsoInputVal(selectedItem.comp)}
+                        className="px-2 py-2 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold"
+                      >
+                        Total
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="grid grid-cols-5 gap-1">
+                  {[0, 25, 50, 75, 100].map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => setIsoInputVal(v)}
+                      className={`py-2 rounded-lg text-xs font-extrabold ${
+                        Number(isoInputVal) === v
+                          ? 'bg-slate-900 text-amber-400'
+                          : 'bg-white border border-slate-300 text-slate-700'
+                      }`}
+                    >
+                      {v}%
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 3. Montagem Funilaria / Acabamento (Direct Meters if linear, quick % if EQP) */}
+            <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800">3. Montagem Funilaria (Chapa)</span>
+                <span className="text-[10px] font-extrabold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
+                  Peso 30% • {modalPreview.pctMont}%
+                </span>
+              </div>
+
+              {modalPreview.isLinear ? (
+                <>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max={selectedItem.comp}
+                      value={montInputVal}
+                      onChange={(e) => setMontInputVal(e.target.value)}
+                      className="w-24 bg-white border border-slate-300 rounded-lg px-2 py-2 text-sm font-black text-center"
+                    />
+                    <span className="text-xs font-bold text-slate-500 shrink-0">/ {selectedItem.comp.toFixed(2)} m</span>
+                    <div className="ml-auto flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setMontInputVal((v) => addMeters(v, 1, selectedItem.comp))}
+                        className="px-2 py-2 rounded-lg bg-white border border-slate-300 text-[11px] font-extrabold text-slate-700 hover:bg-slate-100"
+                      >
+                        +1m
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMontInputVal((v) => addMeters(v, 5, selectedItem.comp))}
+                        className="px-2 py-2 rounded-lg bg-white border border-slate-300 text-[11px] font-extrabold text-slate-700 hover:bg-slate-100"
+                      >
+                        +5m
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMontInputVal(selectedItem.comp)}
+                        className="px-2 py-2 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold"
+                      >
+                        Total
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="grid grid-cols-5 gap-1">
+                  {[0, 25, 50, 75, 100].map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => setMontInputVal(v)}
+                      className={`py-2 rounded-lg text-xs font-extrabold ${
+                        Number(montInputVal) === v
+                          ? 'bg-slate-900 text-amber-400'
+                          : 'bg-white border border-slate-300 text-slate-700'
+                      }`}
+                    >
+                      {v}%
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 1-Tap Complete All */}
+            <button
+              type="button"
+              onClick={() => {
+                setFabPctInput(100);
+                const full = modalPreview.isLinear ? selectedItem.comp : 100;
+                setIsoInputVal(full);
+                setMontInputVal(full);
+              }}
+              className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 text-xs font-extrabold transition"
+            >
+              ⚡ Concluir 100% Tudo
+            </button>
+
+            {/* Weighted Result Banner */}
             <div className="bg-emerald-950 text-white p-3 rounded-xl flex items-center justify-between">
               <div>
                 <span className="text-[10px] uppercase tracking-wider text-emerald-300 block font-bold">Avanço Ponderado Total</span>
@@ -1607,7 +1642,7 @@ export default function App() {
 
             <div className="grid grid-cols-3 gap-2">
               <div>
-                <label className="block text-[10px] font-bold text-slate-700 mb-1">Fab. Chapa (%)</label>
+                <label className="block text-[10px] font-bold text-slate-700 mb-1">Oficina (%)</label>
                 <input
                   type="number"
                   min="0"
@@ -1629,7 +1664,7 @@ export default function App() {
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-bold text-slate-700 mb-1">Mont. Chapa (%)</label>
+                <label className="block text-[10px] font-bold text-slate-700 mb-1">Funilaria (%)</label>
                 <input
                   type="number"
                   min="0"
