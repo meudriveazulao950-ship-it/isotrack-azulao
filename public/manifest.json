@@ -1,0 +1,24 @@
+{
+  "name": "IsoTrack Field — Isolamento Térmico UTE Azulão 950 MW",
+  "short_name": "IsoTrack Azulão",
+  "description": "Apontamento de campo offline-first e controle em tempo real de isolamento térmico (1.559 linhas + 27 equipamentos).",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-192.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
