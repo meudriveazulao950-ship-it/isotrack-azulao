@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Search, CheckCircle2, Clock, AlertTriangle, Wifi, WifiOff,
-  RefreshCw, UserCheck, HardHat, ClipboardList, RotateCcw,
-  Smartphone, Download, Upload, ShieldAlert, ChevronRight,
-  Layers, Filter, Send, Plus, Building2, Calendar, Award, Trash2
+  Search, CheckCircle2, Wifi, WifiOff,
+  HardHat, ClipboardList, RotateCcw,
+  Smartphone, Download, ChevronRight,
+  Plus, Calendar, Ruler, Layers
 } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import {
@@ -30,10 +30,10 @@ if (isFirebaseConfigured) {
 }
 
 const ROLES = [
-  { id: 'encarregado', label: 'Encarregado de Campo', desc: 'Apontamento diário de linhas e equipamentos (Offline/Online)', canEdit: true, canSchedule: false, canRework: false },
+  { id: 'encarregado', label: 'Encarregado de Campo', desc: 'Apontamento por metro linear (m) e etapas (Offline/Online)', canEdit: true, canSchedule: false, canRework: false },
   { id: 'supervisor', label: 'Supervisor de Campo', desc: 'Conferência de frentes, apontamento e validação', canEdit: true, canSchedule: true, canRework: true },
   { id: 'coordenador', label: 'Coordenador de Campo', desc: 'Gestão de frentes, programação semanal e retrabalho', canEdit: true, canSchedule: true, canRework: true },
-  { id: 'planejamento', label: 'Planejamento & Controle', desc: 'Curva S, programação semanal, importação/exportação CSV', canEdit: true, canSchedule: true, canRework: true },
+  { id: 'planejamento', label: 'Planejamento & Controle', desc: 'Curva S, programação semanal, exportação CSV detalhada', canEdit: true, canSchedule: true, canRework: true },
   { id: 'engenheiro', label: 'Engenheiro', desc: 'Gestão técnica, auditoria, programação e indicadores', canEdit: true, canSchedule: true, canRework: true },
   { id: 'gerencia', label: 'Gerência', desc: 'Visão executiva consolidada por pacote EAP e aderência', canEdit: false, canSchedule: false, canRework: false },
 ];
@@ -54,26 +54,60 @@ const DEFAULT_FOREMEN = [
   'Encarregado 04 — Pipe Racks & BOP',
 ];
 
+// Weighted stages (30% Fab. Funilaria + 40% Isolamento Térmico + 30% Mont. Funilaria)
+function calcWeightedPct(fabPct, isoPct, montPct) {
+  const f = Math.min(100, Math.max(0, Number(fabPct) || 0));
+  const i = Math.min(100, Math.max(0, Number(isoPct) || 0));
+  const m = Math.min(100, Math.max(0, Number(montPct) || 0));
+  const raw = f * 0.30 + i * 0.40 + m * 0.30;
+  return Math.round(raw * 10) / 10;
+}
+
 function hydrateInitialScope() {
-  return rawScopeData.map((r) => ({
-    id: r[0],
-    tipoItem: r[1], // 'EQP' or 'TUB'
-    tag: r[2],
-    iso: r[3],
-    area: r[4],
-    marco: r[5],
-    pasta: r[6],
-    dn: r[7],
-    comp: Number(r[8]) || 0,
-    areaM2: Number(r[9]) || 0,
-    mes: r[10] || '-',
-    pct: Number(r[11]) || 0,
-    semProg: r[12] || '',
-    updatedBy: 'Base Rev07 (09/12/26)',
-    updatedAt: '09/12/2026',
-    team: '',
-    obs: '',
-  }));
+  return rawScopeData.map((r) => {
+    const basePct = Number(r[11]) || 0;
+    const comp = Number(r[8]) || 0;
+    const execM = Math.round(((comp * basePct) / 100) * 100) / 100;
+    return {
+      id: r[0],
+      tipoItem: r[1], // 'EQP' or 'TUB'
+      tag: r[2],
+      iso: r[3],
+      area: r[4],
+      marco: r[5],
+      pasta: r[6],
+      dn: r[7],
+      comp,
+      areaM2: Number(r[9]) || 0,
+      mes: r[10] || '-',
+      pct: basePct,
+      // Stage breakdown (retrocompatible with existing %)
+      pctFab: basePct,
+      pctIso: basePct,
+      pctMont: basePct,
+      mFab: execM,
+      mIso: execM,
+      mMont: execM,
+      semProg: r[12] || '',
+      updatedBy: 'Base Rev07 (09/12/26)',
+      updatedAt: '09/12/2026',
+      team: '',
+      obs: '',
+    };
+  });
+}
+
+// Ensure items loaded from older localStorage or Firestore have stage fields populated
+function normalizeItem(it) {
+  const basePct = Number(it.pct) || 0;
+  const comp = Number(it.comp) || 0;
+  const pctFab = it.pctFab !== undefined ? Number(it.pctFab) : basePct;
+  const pctIso = it.pctIso !== undefined ? Number(it.pctIso) : basePct;
+  const pctMont = it.pctMont !== undefined ? Number(it.pctMont) : basePct;
+  const mFab = it.mFab !== undefined ? Number(it.mFab) : Math.round(((comp * pctFab) / 100) * 100) / 100;
+  const mIso = it.mIso !== undefined ? Number(it.mIso) : Math.round(((comp * pctIso) / 100) * 100) / 100;
+  const mMont = it.mMont !== undefined ? Number(it.mMont) : Math.round(((comp * pctMont) / 100) * 100) / 100;
+  return { ...it, pctFab, pctIso, pctMont, mFab, mIso, mMont };
 }
 
 export default function App() {
@@ -105,7 +139,7 @@ export default function App() {
       const cached = localStorage.getItem('isotrack_items_v2');
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed.map(normalizeItem);
       }
     } catch {}
     return hydrateInitialScope();
@@ -143,27 +177,30 @@ export default function App() {
   const [activeWeek, setActiveWeek] = useState('146');
   const [visibleLimit, setVisibleLimit] = useState(60);
 
-  // Field update modal
+  // Field update modal (Stage-based + Linear Meters)
   const [selectedItem, setSelectedItem] = useState(null);
-  const [pctInput, setPctInput] = useState(0);
+  const [entryMode, setEntryMode] = useState('METROS'); // 'METROS' | 'PCT'
+  const [fabVal, setFabVal] = useState(0);
+  const [isoVal, setIsoVal] = useState(0);
+  const [montVal, setMontVal] = useState(0);
   const [teamInput, setTeamInput] = useState('');
   const [obsInput, setObsInput] = useState('');
   const [toastMsg, setToastMsg] = useState('');
 
   // Rework modal
   const [reworkItem, setReworkItem] = useState(null);
-  const [reworkPct, setReworkPct] = useState(0);
+  const [reworkFabPct, setReworkFabPct] = useState(0);
+  const [reworkIsoPct, setReworkIsoPct] = useState(0);
+  const [reworkMontPct, setReworkMontPct] = useState(0);
   const [reworkReason, setReworkReason] = useState('');
 
   // Weekly scheduler search
   const [schedSearch, setSchedSearch] = useState('');
   const [schedArea, setSchedArea] = useState('TODAS');
 
-  const fileInputRef = useRef(null);
-
   const showToast = (msg) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg(''), 3500);
+    setTimeout(() => setToastMsg(''), 3800);
   };
 
   // Monitor browser online/offline
@@ -195,23 +232,44 @@ export default function App() {
     localStorage.setItem('isotrack_logs_v2', JSON.stringify(auditLogs));
   }, [auditLogs]);
 
-  // Real-time Firestore listener (when Firebase is configured)
+  // Real-time Firestore listener (items + persistent movement logs)
   useEffect(() => {
     if (!db) return;
-    const unsub = onSnapshot(collection(db, 'isotrack_ute_azulao_items'), (snap) => {
+    const unsubItems = onSnapshot(collection(db, 'isotrack_ute_azulao_items'), (snap) => {
       if (snap.empty) return;
       const cloudUpdates = {};
       snap.forEach((docSnap) => {
         cloudUpdates[docSnap.id] = docSnap.data();
       });
       setItems((prev) =>
-        prev.map((it) => (cloudUpdates[it.id] ? { ...it, ...cloudUpdates[it.id] } : it))
+        prev.map((it) => (cloudUpdates[it.id] ? normalizeItem({ ...it, ...cloudUpdates[it.id] }) : it))
       );
     });
-    return () => unsub();
+
+    const unsubLogs = onSnapshot(collection(db, 'isotrack_ute_azulao_logs'), (snap) => {
+      if (snap.empty) return;
+      const cloudLogs = [];
+      snap.forEach((d) => cloudLogs.push(d.data()));
+      cloudLogs.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      setAuditLogs((prev) => {
+        const unsyncedLocal = prev.filter((l) => !l.synced);
+        const merged = [...unsyncedLocal, ...cloudLogs];
+        const seen = new Set();
+        return merged.filter((x) => {
+          if (seen.has(x.id)) return false;
+          seen.add(x.id);
+          return true;
+        }).slice(0, 250);
+      });
+    });
+
+    return () => {
+      unsubItems();
+      unsubLogs();
+    };
   }, []);
 
-  // Auto-flush pending offline queue when connection returns
+  // Auto-flush pending offline queue when connection returns (saves both item state AND permanent audit log)
   useEffect(() => {
     if (!effectiveOnline || pendingQueue.length === 0) return;
 
@@ -223,8 +281,12 @@ export default function App() {
         try {
           const batch = writeBatch(db);
           queueCopy.forEach((entry) => {
-            const ref = doc(db, 'isotrack_ute_azulao_items', entry.itemId);
-            batch.set(ref, entry.payload, { merge: true });
+            const itemRef = doc(db, 'isotrack_ute_azulao_items', entry.itemId);
+            batch.set(itemRef, entry.payload, { merge: true });
+            if (entry.logEntry) {
+              const logRef = doc(db, 'isotrack_ute_azulao_logs', entry.logId);
+              batch.set(logRef, { ...entry.logEntry, synced: true, cloudTime: nowCloud }, { merge: true });
+            }
           });
           await batch.commit();
         } catch (err) {
@@ -241,7 +303,7 @@ export default function App() {
         )
       );
       setPendingQueue([]);
-      showToast(`✅ ${queueCopy.length} apontamento(s) sincronizado(s) com o banco central!`);
+      showToast(`✅ ${queueCopy.length} movimento(s) sincronizado(s) e gravado(s) no histórico!`);
     };
 
     flushQueue();
@@ -289,12 +351,21 @@ export default function App() {
     let weekProgM2 = 0;
     let weekExecM2 = 0;
     let weekCount = 0;
+    let totalLinearM = 0;
+    let execIsoM = 0;
+    let execMontM = 0;
 
     items.forEach((it) => {
       totalM2 += it.areaM2;
       execM2 += (it.areaM2 * it.pct) / 100;
-      if (it.tipoItem === 'TUB') tubCount += 1;
-      else eqpCount += 1;
+      if (it.tipoItem === 'TUB') {
+        tubCount += 1;
+        totalLinearM += it.comp;
+        execIsoM += (it.comp * (it.pctIso ?? it.pct)) / 100;
+        execMontM += (it.comp * (it.pctMont ?? it.pct)) / 100;
+      } else {
+        eqpCount += 1;
+      }
       if (it.pct >= 100) doneCount += 1;
       if (String(it.semProg) === String(activeWeek)) {
         weekCount += 1;
@@ -319,6 +390,9 @@ export default function App() {
       weekProgM2,
       weekExecM2,
       weekAdherence,
+      totalLinearM,
+      execIsoM,
+      execMontM,
     };
   }, [items, activeWeek]);
 
@@ -359,40 +433,109 @@ export default function App() {
       showToast('Perfil Gerência possui acesso somente leitura.');
       return;
     }
-    setSelectedItem(item);
-    setPctInput(item.pct);
-    setTeamInput(item.team || user.name);
-    setObsInput(item.obs || '');
+    const norm = normalizeItem(item);
+    setSelectedItem(norm);
+    const hasLinear = norm.tipoItem === 'TUB' && norm.comp > 0;
+    setEntryMode(hasLinear ? 'METROS' : 'PCT');
+
+    if (hasLinear) {
+      setFabVal(Number(((norm.comp * norm.pctFab) / 100).toFixed(2)));
+      setIsoVal(Number(((norm.comp * norm.pctIso) / 100).toFixed(2)));
+      setMontVal(Number(((norm.comp * norm.pctMont) / 100).toFixed(2)));
+    } else {
+      setFabVal(norm.pctFab);
+      setIsoVal(norm.pctIso);
+      setMontVal(norm.pctMont);
+    }
+
+    setTeamInput(norm.team || user.name);
+    setObsInput(norm.obs || '');
   };
 
-  // Confirm Field Update (Offline or Online)
+  // Switch between Linear Meters (m) and Percentage (%) inside modal
+  const handleSwitchEntryMode = (newMode) => {
+    if (!selectedItem || newMode === entryMode) return;
+    const comp = selectedItem.comp || 0;
+    if (newMode === 'METROS' && comp > 0) {
+      setFabVal(Number(((comp * (Number(fabVal) || 0)) / 100).toFixed(2)));
+      setIsoVal(Number(((comp * (Number(isoVal) || 0)) / 100).toFixed(2)));
+      setMontVal(Number(((comp * (Number(montVal) || 0)) / 100).toFixed(2)));
+    } else if (newMode === 'PCT' && comp > 0) {
+      setFabVal(Math.min(100, Math.round(((Number(fabVal) || 0) / comp) * 1000) / 10));
+      setIsoVal(Math.min(100, Math.round(((Number(isoVal) || 0) / comp) * 1000) / 10));
+      setMontVal(Math.min(100, Math.round(((Number(montVal) || 0) / comp) * 1000) / 10));
+    }
+    setEntryMode(newMode);
+  };
+
+  // Live preview of stage percentages & weighted total inside modal
+  const modalPreview = useMemo(() => {
+    if (!selectedItem) return { pctFab: 0, pctIso: 0, pctMont: 0, mFab: 0, mIso: 0, mMont: 0, weightedPct: 0, execM2: 0 };
+    const comp = selectedItem.comp || 0;
+    let pctFab = 0, pctIso = 0, pctMont = 0, mFab = 0, mIso = 0, mMont = 0;
+
+    if (entryMode === 'METROS' && comp > 0) {
+      mFab = Math.min(comp, Math.max(0, Number(fabVal) || 0));
+      mIso = Math.min(comp, Math.max(0, Number(isoVal) || 0));
+      mMont = Math.min(comp, Math.max(0, Number(montVal) || 0));
+      pctFab = Math.round((mFab / comp) * 1000) / 10;
+      pctIso = Math.round((mIso / comp) * 1000) / 10;
+      pctMont = Math.round((mMont / comp) * 1000) / 10;
+    } else {
+      pctFab = Math.min(100, Math.max(0, Number(fabVal) || 0));
+      pctIso = Math.min(100, Math.max(0, Number(isoVal) || 0));
+      pctMont = Math.min(100, Math.max(0, Number(montVal) || 0));
+      mFab = Math.round(((comp * pctFab) / 100) * 100) / 100;
+      mIso = Math.round(((comp * pctIso) / 100) * 100) / 100;
+      mMont = Math.round(((comp * pctMont) / 100) * 100) / 100;
+    }
+
+    const weightedPct = calcWeightedPct(pctFab, pctIso, pctMont);
+    const execM2 = (selectedItem.areaM2 * weightedPct) / 100;
+    return { pctFab, pctIso, pctMont, mFab, mIso, mMont, weightedPct, execM2 };
+  }, [selectedItem, entryMode, fabVal, isoVal, montVal]);
+
+  // Confirm Field Update (Offline or Online + Permanent Movement Log)
   const handleConfirmFieldUpdate = async () => {
     if (!selectedItem) return;
-    const clampedPct = Math.min(100, Math.max(0, Number(pctInput) || 0));
-    const fieldTime = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    const dateStr = new Date().toLocaleDateString('pt-BR');
-    const logId = `LOG-${Date.now()}`;
+    const { pctFab, pctIso, pctMont, mFab, mIso, mMont, weightedPct } = modalPreview;
+    const nowTs = Date.now();
+    const fieldTime = new Date(nowTs).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const dateStr = new Date(nowTs).toLocaleDateString('pt-BR');
+    const logId = `LOG-${nowTs}-${Math.random().toString(36).slice(2, 6)}`;
 
     const payload = {
-      pct: clampedPct,
+      pct: weightedPct,
+      pctFab,
+      pctIso,
+      pctMont,
+      mFab,
+      mIso,
+      mMont,
       team: teamInput.trim() || user.name,
       obs: obsInput.trim(),
       updatedBy: `${user.name} (${user.roleLabel})`,
       updatedAt: `${dateStr} ${fieldTime}`,
     };
 
-    // Update local state immediately
     setItems((prev) =>
       prev.map((it) => (it.id === selectedItem.id ? { ...it, ...payload } : it))
     );
 
+    const stageDetail =
+      selectedItem.tipoItem === 'TUB' && selectedItem.comp > 0
+        ? `Fab: ${mFab.toFixed(1)}m (${pctFab}%) | Isol: ${mIso.toFixed(1)}m (${pctIso}%) | Mont: ${mMont.toFixed(1)}m (${pctMont}%)`
+        : `Fab: ${pctFab}% | Isol: ${pctIso}% | Mont: ${pctMont}%`;
+
     const newLog = {
       id: logId,
+      timestamp: nowTs,
       itemId: selectedItem.id,
       tag: selectedItem.tag,
       area: selectedItem.area,
       oldPct: selectedItem.pct,
-      newPct: clampedPct,
+      newPct: weightedPct,
+      stageDetail,
       areaM2: selectedItem.areaM2,
       user: user.name,
       role: user.roleLabel,
@@ -402,40 +545,55 @@ export default function App() {
       synced: effectiveOnline,
       type: 'AVANCO',
     };
-    setAuditLogs((prev) => [newLog, ...prev.slice(0, 199)]);
+    setAuditLogs((prev) => [newLog, ...prev.slice(0, 249)]);
 
     if (effectiveOnline) {
       if (db) {
         try {
-          await setDoc(doc(db, 'isotrack_ute_azulao_items', selectedItem.id), payload, { merge: true });
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'isotrack_ute_azulao_items', selectedItem.id), payload, { merge: true });
+          batch.set(doc(db, 'isotrack_ute_azulao_logs', logId), newLog);
+          await batch.commit();
         } catch (err) {
           console.error('Firestore write error, falling back to queue:', err);
-          setPendingQueue((prev) => [...prev, { logId, itemId: selectedItem.id, payload }]);
+          setPendingQueue((prev) => [...prev, { logId, itemId: selectedItem.id, payload, logEntry: newLog }]);
         }
       }
-      showToast(`✅ Avanço de ${clampedPct}% confirmado e sincronizado!`);
+      showToast(`✅ Avanço ponderado de ${weightedPct}% gravado no histórico!`);
     } else {
-      setPendingQueue((prev) => [...prev, { logId, itemId: selectedItem.id, payload }]);
-      showToast(`📴 Salvo offline no celular (${clampedPct}%). Sincronizará quando voltar o sinal.`);
+      setPendingQueue((prev) => [...prev, { logId, itemId: selectedItem.id, payload, logEntry: newLog }]);
+      showToast(`📴 Salvo offline (${weightedPct}%). Subirá para a nuvem ao voltar o sinal.`);
     }
 
     setSelectedItem(null);
   };
 
-  // Confirm Rework
+  // Confirm Rework (by stage)
   const handleConfirmRework = async () => {
     if (!reworkItem) return;
     if (!reworkReason.trim()) {
       showToast('⚠️ Informe o motivo técnico do retrabalho.');
       return;
     }
-    const clampedPct = Math.min(99, Math.max(0, Number(reworkPct) || 0));
-    const fieldTime = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    const dateStr = new Date().toLocaleDateString('pt-BR');
-    const logId = `RWK-${Date.now()}`;
+    const fPct = Math.min(100, Math.max(0, Number(reworkFabPct) || 0));
+    const iPct = Math.min(100, Math.max(0, Number(reworkIsoPct) || 0));
+    const mPct = Math.min(100, Math.max(0, Number(reworkMontPct) || 0));
+    const newWeighted = Math.min(99.9, calcWeightedPct(fPct, iPct, mPct));
+    const comp = reworkItem.comp || 0;
+
+    const nowTs = Date.now();
+    const fieldTime = new Date(nowTs).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const dateStr = new Date(nowTs).toLocaleDateString('pt-BR');
+    const logId = `RWK-${nowTs}-${Math.random().toString(36).slice(2, 6)}`;
 
     const payload = {
-      pct: clampedPct,
+      pct: newWeighted,
+      pctFab: fPct,
+      pctIso: iPct,
+      pctMont: mPct,
+      mFab: Math.round(((comp * fPct) / 100) * 100) / 100,
+      mIso: Math.round(((comp * iPct) / 100) * 100) / 100,
+      mMont: Math.round(((comp * mPct) / 100) * 100) / 100,
       obs: `[RETRABALHO] ${reworkReason.trim()}`,
       updatedBy: `${user.name} (${user.roleLabel})`,
       updatedAt: `${dateStr} ${fieldTime}`,
@@ -447,11 +605,13 @@ export default function App() {
 
     const newLog = {
       id: logId,
+      timestamp: nowTs,
       itemId: reworkItem.id,
       tag: reworkItem.tag,
       area: reworkItem.area,
       oldPct: reworkItem.pct,
-      newPct: clampedPct,
+      newPct: newWeighted,
+      stageDetail: `Motivo: ${reworkReason.trim()} (Fab ${fPct}% | Isol ${iPct}% | Mont ${mPct}%)`,
       areaM2: reworkItem.areaM2,
       user: user.name,
       role: user.roleLabel,
@@ -461,19 +621,22 @@ export default function App() {
       synced: effectiveOnline,
       type: 'RETRABALHO',
     };
-    setAuditLogs((prev) => [newLog, ...prev.slice(0, 199)]);
+    setAuditLogs((prev) => [newLog, ...prev.slice(0, 249)]);
 
     if (effectiveOnline && db) {
       try {
-        await setDoc(doc(db, 'isotrack_ute_azulao_items', reworkItem.id), payload, { merge: true });
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'isotrack_ute_azulao_items', reworkItem.id), payload, { merge: true });
+        batch.set(doc(db, 'isotrack_ute_azulao_logs', logId), newLog);
+        await batch.commit();
       } catch {
-        setPendingQueue((prev) => [...prev, { logId, itemId: reworkItem.id, payload }]);
+        setPendingQueue((prev) => [...prev, { logId, itemId: reworkItem.id, payload, logEntry: newLog }]);
       }
     } else if (!effectiveOnline) {
-      setPendingQueue((prev) => [...prev, { logId, itemId: reworkItem.id, payload }]);
+      setPendingQueue((prev) => [...prev, { logId, itemId: reworkItem.id, payload, logEntry: newLog }]);
     }
 
-    showToast(`🔄 Linha reaberta para ${clampedPct}% (Retrabalho registrado).`);
+    showToast(`🔄 Linha reaberta para ${newWeighted}% (Retrabalho registrado).`);
     setReworkItem(null);
     setReworkReason('');
   };
@@ -498,20 +661,29 @@ export default function App() {
     }
   };
 
-  // Export CSV for Excel
+  // Export CSV for Excel (including detailed stages & linear meters)
   const handleExportCSV = () => {
     const header = [
       'ID', 'TIPO', 'TAG_LINHA_EQUIP', 'ISOMETRICO_DOC', 'AREA', 'MARCO',
-      'PASTA_STH', 'DN', 'COMP_M', 'AREA_PREVISTA_M2', 'AVANCO_PCT',
-      'AREA_EXECUTADA_M2', 'SALDO_M2', 'SEMANA_PROG', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBS'
+      'PASTA_STH', 'DN', 'COMP_TOTAL_M', 'AREA_PREVISTA_M2',
+      'FAB_FUNILARIA_PCT', 'FAB_FUNILARIA_M',
+      'ISOLAMENTO_TERMICO_PCT', 'ISOLAMENTO_TERMICO_M',
+      'MONT_FUNILARIA_PCT', 'MONT_FUNILARIA_M',
+      'AVANCO_PONDERADO_PCT', 'AREA_EXECUTADA_M2', 'SALDO_M2',
+      'SEMANA_PROG', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBS'
     ];
-    const rows = items.map((it) => {
+    const rows = items.map((rawIt) => {
+      const it = normalizeItem(rawIt);
       const exec = ((it.areaM2 * it.pct) / 100).toFixed(2);
       const saldo = (it.areaM2 - (it.areaM2 * it.pct) / 100).toFixed(2);
       return [
         it.id, it.tipoItem, `"${it.tag}"`, `"${it.iso}"`, `"${it.area}"`,
-        `"${it.marco}"`, `"${it.pasta}"`, `"${it.dn}"`, it.comp,
-        it.areaM2.toFixed(2), it.pct, exec, saldo, it.semProg,
+        `"${it.marco}"`, `"${it.pasta}"`, `"${it.dn}"`, it.comp.toFixed(2),
+        it.areaM2.toFixed(2),
+        it.pctFab, it.mFab.toFixed(2),
+        it.pctIso, it.mIso.toFixed(2),
+        it.pctMont, it.mMont.toFixed(2),
+        it.pct, exec, saldo, it.semProg,
         `"${it.team}"`, `"${it.updatedBy}"`, `"${it.updatedAt}"`, `"${it.obs}"`
       ].join(';');
     });
@@ -520,9 +692,26 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `IsoTrack_UTE_Azulao_Avanco_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `IsoTrack_UTE_Azulao_Detalhado_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
-    showToast('📊 Planilha CSV exportada com sucesso!');
+    showToast('📊 Planilha CSV detalhada (Etapas + Metros) exportada!');
+  };
+
+  // Export Movement History CSV
+  const handleExportLogsCSV = () => {
+    const header = ['ID_MOVIMENTO', 'DATA_HORA_CAMPO', 'SINCRONIA_NUVEM', 'TIPO', 'TAG', 'AREA', 'DE_PCT', 'PARA_PCT', 'DETALHE_ETAPAS', 'USUARIO', 'PERFIL'];
+    const rows = auditLogs.map((l) => [
+      l.id, `"${l.fieldTime}"`, `"${l.cloudTime}"`, l.type, `"${l.tag}"`,
+      `"${l.area}"`, l.oldPct, l.newPct, `"${l.stageDetail || ''}"`, `"${l.user}"`, `"${l.role}"`
+    ].join(';'));
+    const csvContent = '\uFEFF' + [header.join(';'), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `IsoTrack_Historico_Movimentos_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    showToast('📜 Histórico completo de movimentos exportado!');
   };
 
   // ============================================================================
@@ -537,13 +726,13 @@ export default function App() {
               <HardHat className="w-7 h-7" />
             </div>
             <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-amber-400">UTE Azulão 950 MW • Silves/Itapiranga</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-amber-400">UTE Azulão 950 MW • v2.0 Etapas & Metros</span>
               <h1 className="text-xl font-extrabold text-white">IsoTrack Field</h1>
             </div>
           </div>
 
           <p className="text-xs text-slate-300 mb-5 leading-relaxed">
-            Controle de Isolamento Térmico Industrial (<strong>1.559 linhas</strong> + <strong>27 equipamentos</strong> = <strong>10.974,25 m²</strong>). Selecione seu perfil de acesso para iniciar:
+            Controle de Isolamento Térmico Industrial (<strong>1.559 linhas</strong> + <strong>27 equipamentos</strong> = <strong>10.974,25 m²</strong>). Selecione seu perfil para iniciar:
           </p>
 
           <form onSubmit={handleLogin} className="space-y-4">
@@ -608,8 +797,8 @@ export default function App() {
           </form>
 
           <div className="mt-4 pt-3 border-t border-slate-700/80 flex items-center justify-between text-[11px] text-slate-400">
-            <span>Modo Banco: {isFirebaseConfigured ? 'Firebase Nuvem Ativo' : 'Local + Fila Offline Pronta'}</span>
-            <span>Rev.07 (09/12/26)</span>
+            <span>Banco: {isFirebaseConfigured ? 'Firebase Nuvem Ativo' : 'Local + Fila Offline'}</span>
+            <span>v2.0 • Etapas (30/40/30)</span>
           </div>
         </div>
       </div>
@@ -663,8 +852,8 @@ export default function App() {
                   ? `SINCRONIZANDO (${pendingQueue.length} pendentes)...`
                   : isFirebaseConfigured
                   ? 'ONLINE • BANCO EM TEMPO REAL ATIVO'
-                  : 'ONLINE • MODO DEMONSTRAÇÃO (CONFIGURE FIREBASE P/ NUVEM)'
-                : `OFFLINE (ÁREA SEM SINAL) • ${pendingQueue.length} APONTAMENTO(S) NA FILA LOCAL`}
+                  : 'ONLINE • MODO LOCAL'
+                : `OFFLINE (ÁREA SEM SINAL) • ${pendingQueue.length} MOVIMENTO(S) NA FILA`}
             </span>
           </div>
 
@@ -691,7 +880,6 @@ export default function App() {
         {/* ==================== TAB 1: CAMPO ==================== */}
         {activeTab === 'campo' && (
           <div className="space-y-3">
-            {/* Search & Quick Filters */}
             <div className="bg-white p-3 rounded-2xl shadow-sm border border-slate-200 space-y-2.5">
               <div className="relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -755,9 +943,8 @@ export default function App() {
               </div>
             </div>
 
-            {/* Results Counter */}
             <div className="flex items-center justify-between px-1 text-xs text-slate-500 font-medium">
-              <span>Exibindo {Math.min(visibleLimit, filteredItems.length)} de {filteredItems.length} itens encontrados</span>
+              <span>Exibindo {Math.min(visibleLimit, filteredItems.length)} de {filteredItems.length} itens</span>
               {filterStatus === 'SEMANA' && (
                 <span className="text-amber-700 font-bold">Meta Sem-{activeWeek}: {kpis.weekProgM2.toFixed(1)} m²</span>
               )}
@@ -765,9 +952,11 @@ export default function App() {
 
             {/* Cards List */}
             <div className="space-y-2.5">
-              {filteredItems.slice(0, visibleLimit).map((item) => {
+              {filteredItems.slice(0, visibleLimit).map((rawIt) => {
+                const item = normalizeItem(rawIt);
                 const isDone = item.pct >= 100;
                 const isProgWeek = String(item.semProg) === String(activeWeek);
+                const hasLinear = item.tipoItem === 'TUB' && item.comp > 0;
                 return (
                   <div
                     key={item.id}
@@ -790,14 +979,18 @@ export default function App() {
                                 : 'bg-blue-100 text-blue-800'
                             }`}
                           >
-                            {item.tipoItem === 'EQP' ? 'EQUIPAMENTO' : `TUB • Ø ${item.dn}`}
+                            {item.tipoItem === 'EQP'
+                              ? 'EQUIPAMENTO'
+                              : `TUB • Ø ${item.dn} • ${item.comp.toFixed(2)} m`}
                           </span>
                           {isProgWeek && (
                             <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-100 text-amber-800">
                               PROG. SEM-{activeWeek}
                             </span>
                           )}
-                          <span className="text-[11px] font-semibold text-slate-500">{item.pasta !== '-' ? `Pasta: ${item.pasta}` : ''}</span>
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            {item.pasta !== '-' ? `Pasta: ${item.pasta}` : ''}
+                          </span>
                         </div>
                         <h3 className="font-extrabold text-sm text-slate-900 break-all">{item.tag}</h3>
                         <p className="text-xs text-slate-500 truncate mt-0.5">{item.area} • ISO: {item.iso}</p>
@@ -819,11 +1012,33 @@ export default function App() {
                       </div>
                     </div>
 
+                    {/* Stage mini-pills */}
+                    <div className="grid grid-cols-3 gap-1.5 mt-2.5 text-[10px]">
+                      <div className="bg-slate-50 border border-slate-200/80 rounded-lg px-2 py-1">
+                        <span className="text-slate-400 block">Fab. Chapa (30%)</span>
+                        <strong className="text-slate-800">
+                          {hasLinear ? `${item.mFab.toFixed(1)}m (${item.pctFab}%)` : `${item.pctFab}%`}
+                        </strong>
+                      </div>
+                      <div className="bg-slate-50 border border-slate-200/80 rounded-lg px-2 py-1">
+                        <span className="text-slate-400 block">Isolamento (40%)</span>
+                        <strong className="text-slate-800">
+                          {hasLinear ? `${item.mIso.toFixed(1)}m (${item.pctIso}%)` : `${item.pctIso}%`}
+                        </strong>
+                      </div>
+                      <div className="bg-slate-50 border border-slate-200/80 rounded-lg px-2 py-1">
+                        <span className="text-slate-400 block">Mont. Chapa (30%)</span>
+                        <strong className="text-slate-800">
+                          {hasLinear ? `${item.mMont.toFixed(1)}m (${item.pctMont}%)` : `${item.pctMont}%`}
+                        </strong>
+                      </div>
+                    </div>
+
                     {/* Progress bar */}
-                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2.5">
+                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2">
                       <div
                         className={`h-full transition-all ${isDone ? 'bg-emerald-500' : 'bg-amber-500'}`}
-                        style={{ width: `${item.pct}%` }}
+                        style={{ width: `${Math.min(100, item.pct)}%` }}
                       />
                     </div>
 
@@ -887,7 +1102,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Weekly Adherence KPIs */}
               <div className="grid grid-cols-3 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
                 <div>
                   <span className="text-[11px] text-slate-500 block">Programado Sem-{activeWeek}</span>
@@ -904,11 +1118,10 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Search & Add items to the active week */}
               <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
-                  placeholder="Buscar TAG para incluir/remover da Sem-146..."
+                  placeholder="Buscar TAG para incluir/remover da semana..."
                   value={schedSearch}
                   onChange={(e) => setSchedSearch(e.target.value)}
                   className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"
@@ -952,7 +1165,9 @@ export default function App() {
                           </span>
                           <span className="font-bold text-xs text-slate-900 truncate">{it.tag}</span>
                         </div>
-                        <p className="text-[11px] text-slate-500 truncate">{it.area} • {it.areaM2.toFixed(2)} m² • Atual: {it.pct}%</p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {it.area} • {it.tipoItem === 'TUB' ? `${it.comp.toFixed(1)} m • ` : ''}{it.areaM2.toFixed(2)} m² • Ponderado: {it.pct}%
+                        </p>
                       </div>
 
                       <button
@@ -975,42 +1190,49 @@ export default function App() {
         {/* ==================== TAB 3: PAINEL GERENCIAL / PCP ==================== */}
         {activeTab === 'painel' && (
           <div className="space-y-3">
-            {/* Top Executive KPI Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
                 <span className="text-[11px] font-semibold text-slate-500">Escopo Total Ativo</span>
                 <p className="text-lg font-black text-slate-900 mt-0.5">{kpis.totalM2.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} m²</p>
-                <span className="text-[10px] text-slate-400">{kpis.tubCount} linhas + {kpis.eqpCount} equip.</span>
+                <span className="text-[10px] text-slate-400">{kpis.tubCount} linhas ({kpis.totalLinearM.toFixed(0)} m) + {kpis.eqpCount} equip.</span>
               </div>
               <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-                <span className="text-[11px] font-semibold text-slate-500">Avanço Físico Real</span>
+                <span className="text-[11px] font-semibold text-slate-500">Avanço Físico Ponderado</span>
                 <p className="text-lg font-black text-emerald-600 mt-0.5">{kpis.execM2.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} m²</p>
                 <span className="text-[10px] font-bold text-emerald-700">{kpis.pctGlobal.toFixed(1)}% concluído</span>
               </div>
               <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-                <span className="text-[11px] font-semibold text-slate-500">Saldo a Executar</span>
-                <p className="text-lg font-black text-amber-600 mt-0.5">{kpis.saldoM2.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} m²</p>
-                <span className="text-[10px] text-slate-400">{(100 - kpis.pctGlobal).toFixed(1)}% restante</span>
+                <span className="text-[11px] font-semibold text-slate-500">Metros Lineares (Tub.)</span>
+                <p className="text-lg font-black text-blue-700 mt-0.5">{kpis.execMontM.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} m</p>
+                <span className="text-[10px] text-slate-400">Isol.: {kpis.execIsoM.toFixed(0)} m / {kpis.totalLinearM.toFixed(0)} m</span>
               </div>
               <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-                <span className="text-[11px] font-semibold text-slate-500">Itens 100% Isolados</span>
+                <span className="text-[11px] font-semibold text-slate-500">Itens 100% Concluídos</span>
                 <p className="text-lg font-black text-slate-900 mt-0.5">{kpis.doneCount} / {items.length}</p>
-                <span className="text-[10px] text-slate-400">Meta contratual: Mar/2027</span>
+                <span className="text-[10px] text-slate-400">Saldo: {kpis.saldoM2.toFixed(1)} m²</span>
               </div>
             </div>
 
-            {/* Export Button */}
+            {/* Export Buttons */}
             <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="font-extrabold text-sm text-slate-900">Exportação para Planilha Mestra & RDO</h3>
-                <p className="text-xs text-slate-500">Baixe todos os 1.586 itens atualizados em CSV compatível com Excel.</p>
+                <h3 className="font-extrabold text-sm text-slate-900">Exportação para Planilha Mestra & Auditoria</h3>
+                <p className="text-xs text-slate-500">Baixe os 1.586 itens por etapa (m e %) ou o histórico completo de movimentos.</p>
               </div>
-              <button
-                onClick={handleExportCSV}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm"
-              >
-                <Download className="w-4 h-4" /> Exportar CSV / Excel
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={handleExportCSV}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm"
+                >
+                  <Download className="w-4 h-4" /> Avanço Detalhado (CSV)
+                </button>
+                <button
+                  onClick={handleExportLogsCSV}
+                  className="bg-slate-800 hover:bg-slate-700 text-amber-400 font-bold text-xs px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm"
+                >
+                  <Download className="w-4 h-4" /> Histórico Movimentos (CSV)
+                </button>
+              </div>
             </div>
 
             {/* EAP Packages Progress */}
@@ -1034,17 +1256,20 @@ export default function App() {
               ))}
             </div>
 
-            {/* Live Feed of Field Confirmations */}
+            {/* Live Feed of Field Movements (Persisted in Firestore) */}
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-              <h3 className="font-extrabold text-sm text-slate-900 mb-2">Feed Ao Vivo — Últimos Apontamentos de Campo</h3>
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="font-extrabold text-sm text-slate-900">Histórico Permanente de Movimentos em Campo</h3>
+                <span className="text-[11px] font-bold text-slate-400">{auditLogs.length} registros</span>
+              </div>
               {auditLogs.length === 0 ? (
                 <p className="text-xs text-slate-400 py-4 text-center">
-                  Nenhum apontamento novo realizado nesta sessão ainda. Vá na aba <strong>Campo</strong> e confirme o avanço de uma linha!
+                  Nenhum movimento novo registrado ainda. Todo apontamento feito em campo fica salvo aqui permanentemente!
                 </p>
               ) : (
-                <div className="space-y-2 max-h-72 overflow-y-auto">
+                <div className="space-y-2 max-h-80 overflow-y-auto">
                   {auditLogs.map((log) => (
-                    <div key={log.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs flex items-center justify-between gap-2">
+                    <div key={log.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${log.type === 'RETRABALHO' ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}>
@@ -1052,9 +1277,12 @@ export default function App() {
                           </span>
                           <span className="font-bold text-slate-900 truncate">{log.tag}</span>
                         </div>
-                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                        <p className="text-[11px] text-slate-600 mt-0.5">
                           Por <strong>{log.user}</strong> ({log.role}) • {log.oldPct}% → <strong>{log.newPct}%</strong>
                         </p>
+                        {log.stageDetail && (
+                          <p className="text-[10px] font-semibold text-slate-500 mt-0.5">{log.stageDetail}</p>
+                        )}
                       </div>
                       <div className="text-right shrink-0 text-[10px] text-slate-500">
                         <div>Campo: {log.fieldTime}</div>
@@ -1074,9 +1302,9 @@ export default function App() {
         {activeTab === 'retrabalho' && (
           <div className="space-y-3">
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-              <h2 className="font-extrabold text-base text-slate-900">Reabertura & Retrabalho Controlado</h2>
+              <h2 className="font-extrabold text-base text-slate-900">Reabertura & Retrabalho Controlado por Etapa</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Selecione uma linha ou equipamento já avançado ou concluído (100%) para reabrir percentual devido a teste STH, interferência ou ajuste de funilaria.
+                Selecione um item avançado ou concluído para ajustar individualmente Fabrication, Isolamento ou Funilaria devido a teste STH ou interferência.
               </p>
             </div>
 
@@ -1084,28 +1312,35 @@ export default function App() {
               {items
                 .filter((it) => it.pct > 0)
                 .slice(0, 50)
-                .map((it) => (
-                  <div key={it.id} className="bg-white p-3.5 rounded-2xl border border-slate-200 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="text-[10px] font-bold text-slate-500">{it.area}</span>
-                      <h4 className="font-bold text-xs text-slate-900 truncate">{it.tag}</h4>
-                      <span className="text-[11px] text-slate-500">Avanço atual: <strong>{it.pct}%</strong> ({it.areaM2.toFixed(2)} m²)</span>
+                .map((rawIt) => {
+                  const it = normalizeItem(rawIt);
+                  return (
+                    <div key={it.id} className="bg-white p-3.5 rounded-2xl border border-slate-200 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[10px] font-bold text-slate-500">{it.area}</span>
+                        <h4 className="font-bold text-xs text-slate-900 truncate">{it.tag}</h4>
+                        <span className="text-[11px] text-slate-500">
+                          Ponderado: <strong>{it.pct}%</strong> (Fab {it.pctFab}% | Isol {it.pctIso}% | Mont {it.pctMont}%)
+                        </span>
+                      </div>
+                      <button
+                        onClick={() => {
+                          if (!user?.canRework) {
+                            showToast('Somente Supervisor, Coordenador, Planejamento ou Engenheiro podem lançar retrabalho.');
+                            return;
+                          }
+                          setReworkItem(it);
+                          setReworkFabPct(it.pctFab);
+                          setReworkIsoPct(it.pctIso);
+                          setReworkMontPct(Math.max(0, it.pctMont - 30));
+                        }}
+                        className="px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 text-xs font-extrabold shrink-0"
+                      >
+                        Reabrir / Editar
+                      </button>
                     </div>
-                    <button
-                      onClick={() => {
-                        if (!user?.canRework) {
-                          showToast('Somente Supervisor, Coordenador, Planejamento ou Engenheiro podem lançar retrabalho.');
-                          return;
-                        }
-                        setReworkItem(it);
-                        setReworkPct(Math.max(0, it.pct - 20));
-                      }}
-                      className="px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 text-xs font-extrabold shrink-0"
-                    >
-                      Reabrir / Editar
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
             </div>
           </div>
         )}
@@ -1135,7 +1370,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Manage Foremen List */}
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
               <h3 className="font-extrabold text-sm text-slate-900">Cadastro de Encarregados de Campo</h3>
               <div className="flex gap-2">
@@ -1173,71 +1407,170 @@ export default function App() {
         )}
       </main>
 
-      {/* ==================== FIELD UPDATE MODAL ==================== */}
+      {/* ==================== FIELD UPDATE MODAL (STAGES + LINEAR METERS) ==================== */}
       {selectedItem && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4">
-          <div className="bg-white w-full max-w-md rounded-2xl p-5 shadow-2xl border border-slate-200 space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 overflow-y-auto">
+          <div className="bg-white w-full max-w-md rounded-2xl p-4 sm:p-5 shadow-2xl border border-slate-200 space-y-3.5 my-auto">
             <div>
-              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-800">
-                {selectedItem.tipoItem === 'EQP' ? 'Equipamento Mecânico' : `Tubulação • Ø ${selectedItem.dn}`}
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                  {selectedItem.tipoItem === 'EQP'
+                    ? 'Equipamento Mecânico'
+                    : `Tubulação • Ø ${selectedItem.dn} • Comp: ${selectedItem.comp.toFixed(2)} m`}
+                </span>
+                <span className="text-xs font-black text-slate-700">{selectedItem.areaM2.toFixed(2)} m²</span>
+              </div>
               <h3 className="font-black text-base text-slate-900 mt-1 break-all">{selectedItem.tag}</h3>
-              <p className="text-xs text-slate-500">{selectedItem.area} • Área Total: <strong>{selectedItem.areaM2.toFixed(2)} m²</strong></p>
+              <p className="text-xs text-slate-500">{selectedItem.area}</p>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">Percentual Executado (%)</label>
-              <div className="grid grid-cols-6 gap-1.5 mb-2.5">
-                {[25, 30, 33, 50, 80, 100].map((val) => (
-                  <button
-                    type="button"
-                    key={val}
-                    onClick={() => setPctInput(val)}
-                    className={`py-2 rounded-xl text-xs font-extrabold border transition ${
-                      Number(pctInput) === val
-                        ? 'bg-amber-500 border-amber-600 text-slate-950'
-                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {val}%
-                  </button>
-                ))}
+            {/* Toggle: Metros Lineares (m) vs Percentual (%) for Pipes */}
+            {selectedItem.tipoItem === 'TUB' && selectedItem.comp > 0 && (
+              <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchEntryMode('METROS')}
+                  className={`py-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 transition ${
+                    entryMode === 'METROS'
+                      ? 'bg-slate-900 text-amber-400 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Ruler className="w-3.5 h-3.5" /> Por Metro Linear (m)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchEntryMode('PCT')}
+                  className={`py-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 transition ${
+                    entryMode === 'PCT'
+                      ? 'bg-slate-900 text-amber-400 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" /> Por Percentual (%)
+                </button>
               </div>
+            )}
 
-              <div className="flex items-center gap-2">
+            {/* 3 Weighted Stages */}
+            <div className="space-y-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
+              {[
+                {
+                  key: 'fab',
+                  label: '1. Fabricação de Funilaria (Oficina)',
+                  weight: 'Peso 30%',
+                  val: fabVal,
+                  setter: setFabVal,
+                  pctDisplay: modalPreview.pctFab,
+                  mDisplay: modalPreview.mFab,
+                },
+                {
+                  key: 'iso',
+                  label: '2. Montagem Isolamento Térmico (Lã)',
+                  weight: 'Peso 40%',
+                  val: isoVal,
+                  setter: setIsoVal,
+                  pctDisplay: modalPreview.pctIso,
+                  mDisplay: modalPreview.mIso,
+                },
+                {
+                  key: 'mont',
+                  label: '3. Montagem Funilaria / Acabamento',
+                  weight: 'Peso 30%',
+                  val: montVal,
+                  setter: setMontVal,
+                  pctDisplay: modalPreview.pctMont,
+                  mDisplay: modalPreview.mMont,
+                },
+              ].map((st) => {
+                const isMetros = entryMode === 'METROS' && selectedItem.comp > 0;
+                const maxVal = isMetros ? selectedItem.comp : 100;
+                return (
+                  <div key={st.key} className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-800">{st.label}</span>
+                      <span className="text-[10px] font-extrabold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
+                        {st.weight}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max={maxVal}
+                        value={st.val}
+                        onChange={(e) => st.setter(e.target.value)}
+                        className="w-24 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-black text-center"
+                      />
+                      <span className="text-xs font-bold text-slate-500">
+                        {isMetros ? `/ ${selectedItem.comp.toFixed(2)} m` : '%'}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => st.setter(maxVal)}
+                        className="ml-auto px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold"
+                      >
+                        100% ({isMetros ? `${selectedItem.comp.toFixed(1)}m` : 'Total'})
+                      </button>
+                    </div>
+
+                    <div className="text-[10px] text-slate-500">
+                      Equivale a <strong>{st.pctDisplay}%</strong>
+                      {selectedItem.comp > 0 ? ` (${st.mDisplay.toFixed(2)} m)` : ''}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Quick "Concluir Todas as 3 Etapas (100%)" button */}
+              <button
+                type="button"
+                onClick={() => {
+                  const fullVal = entryMode === 'METROS' && selectedItem.comp > 0 ? selectedItem.comp : 100;
+                  setFabVal(fullVal);
+                  setIsoVal(fullVal);
+                  setMontVal(fullVal);
+                }}
+                className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-400 text-xs font-extrabold transition"
+              >
+                ⚡ Marcar Todas as 3 Etapas como 100% Concluídas
+              </button>
+            </div>
+
+            {/* Weighted Total Result Banner */}
+            <div className="bg-emerald-950 text-white p-3 rounded-xl flex items-center justify-between">
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-emerald-300 block font-bold">Avanço Ponderado Total</span>
+                <span className="text-xs text-emerald-100">
+                  Área medida: <strong>{modalPreview.execM2.toFixed(2)} m²</strong> de {selectedItem.areaM2.toFixed(2)} m²
+                </span>
+              </div>
+              <span className="text-xl font-black text-amber-400">{modalPreview.weightedPct}%</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Encarregado / Equipe</label>
                 <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={pctInput}
-                  onChange={(e) => setPctInput(e.target.value)}
-                  className="w-24 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-base font-black text-center"
+                  type="text"
+                  value={teamInput}
+                  onChange={(e) => setTeamInput(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-semibold"
                 />
-                <div className="text-xs text-slate-600">
-                  Equivale a <strong>{((selectedItem.areaM2 * (Number(pctInput) || 0)) / 100).toFixed(2)} m²</strong> executados
-                </div>
               </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Encarregado / Dupla Executora</label>
-              <input
-                type="text"
-                value={teamInput}
-                onChange={(e) => setTeamInput(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Observação de Campo (Opcional)</label>
-              <input
-                type="text"
-                placeholder="Ex.: Lã aplicada, falta capeamento de alumínio..."
-                value={obsInput}
-                onChange={(e) => setObsInput(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"
-              />
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Observação (Opcional)</label>
+                <input
+                  type="text"
+                  placeholder="Ex.: Falta junta / curva..."
+                  value={obsInput}
+                  onChange={(e) => setObsInput(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs"
+                />
+              </div>
             </div>
 
             <div className="flex gap-2 pt-1">
@@ -1251,7 +1584,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleConfirmFieldUpdate}
-                className="flex-2 w-2/3 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow-lg flex items-center justify-center gap-1.5"
+                className="w-2/3 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow-lg flex items-center justify-center gap-1.5"
               >
                 <CheckCircle2 className="w-4 h-4" /> Confirmar Avanço
               </button>
@@ -1262,33 +1595,57 @@ export default function App() {
 
       {/* ==================== REWORK MODAL ==================== */}
       {reworkItem && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4">
           <div className="bg-white w-full max-w-md rounded-2xl p-5 shadow-2xl border border-red-200 space-y-4">
             <div>
               <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-red-100 text-red-700">
-                Reabertura por Retrabalho
+                Reabertura por Retrabalho (Por Etapa)
               </span>
               <h3 className="font-black text-base text-slate-900 mt-1 break-all">{reworkItem.tag}</h3>
-              <p className="text-xs text-slate-500">Avanço anterior: <strong>{reworkItem.pct}%</strong></p>
+              <p className="text-xs text-slate-500">Avanço ponderado anterior: <strong>{reworkItem.pct}%</strong></p>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Novo Percentual Válido (%)</label>
-              <input
-                type="number"
-                min="0"
-                max="99"
-                value={reworkPct}
-                onChange={(e) => setReworkPct(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-black"
-              />
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-700 mb-1">Fab. Chapa (%)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={reworkFabPct}
+                  onChange={(e) => setReworkFabPct(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2 py-2 text-sm font-black text-center"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-700 mb-1">Isolamento (%)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={reworkIsoPct}
+                  onChange={(e) => setReworkIsoPct(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2 py-2 text-sm font-black text-center"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-700 mb-1">Mont. Chapa (%)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={reworkMontPct}
+                  onChange={(e) => setReworkMontPct(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-2 py-2 text-sm font-black text-center"
+                />
+              </div>
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Motivo Técnico Obrigatório</label>
               <input
                 type="text"
-                placeholder="Ex.: Remoção para reteste hidrostático STH / ajuste chapa..."
+                placeholder="Ex.: Remoção de chapa para reteste hidrostático STH..."
                 value={reworkReason}
                 onChange={(e) => setReworkReason(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"
