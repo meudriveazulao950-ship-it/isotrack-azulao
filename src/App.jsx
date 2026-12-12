@@ -522,14 +522,15 @@ export default function App() {
         .toUpperCase()
         .replace(/[^A-Z0-9]/g, '');
 
-    const byNormTag = new Map();
-    const byNormIso = new Map();
-    items.forEach((it) => {
-      const nt = norm(it.tag);
-      if (nt && !byNormTag.has(nt)) byNormTag.set(nt, it);
-      const ni = norm(it.iso);
-      if (ni && ni !== '-' && !byNormIso.has(ni)) byNormIso.set(ni, it);
-    });
+    // Extrai o tronco base da linha (antes do "_" de módulo/spool, ex: 20LAB60BR002_UMY00Y-F1 -> 20LAB60BR002)
+    const getBase = (s) => norm(String(s || '').split('_')[0]);
+
+    const preparedItems = items.map((it) => ({
+      it,
+      nt: norm(it.tag),
+      bt: getBase(it.tag),
+      ni: norm(it.iso),
+    }));
 
     const matchedMap = new Map();
     const notFound = [];
@@ -545,17 +546,38 @@ export default function App() {
       const rawKey = parts[0] || '';
       const rowTeam = parts[1] || '';
       const nKey = norm(rawKey);
+      const bKey = getBase(rawKey);
 
       // Ignore common header names
       if (!nKey || ['TAG', 'LINHA', 'TAGLINHA', 'TAGLINHAEQUIP', 'ISOMETRICO'].includes(nKey)) {
         return;
       }
 
-      const found = byNormTag.get(nKey) || byNormIso.get(nKey);
-      if (found) {
-        matchedMap.set(found.id, {
-          item: found,
-          teamOverride: rowTeam || batchDefaultTeam.trim(),
+      // 1º: Busca exata por TAG ou Isométrico
+      let hits = preparedItems
+        .filter((p) => p.nt === nKey || (p.ni && p.ni !== '-' && p.ni === nKey))
+        .map((p) => p.it);
+
+      // 2º: Busca parcial por TAG contida (ex: colou 20LAB60BR002 e na base está 14"-20LAB60BR002-CS2AA1)
+      if (hits.length === 0 && nKey.length >= 6) {
+        hits = preparedItems
+          .filter((p) => p.nt.includes(nKey) || nKey.includes(p.nt))
+          .map((p) => p.it);
+      }
+
+      // 3º: Busca pelo tronco base sem sufixo de módulo/spool (ex: 20LAB60BR002_UMY00Y-F1 -> 20LAB60BR002)
+      if (hits.length === 0 && bKey.length >= 6) {
+        hits = preparedItems
+          .filter((p) => p.bt === bKey || p.nt.includes(bKey))
+          .map((p) => p.it);
+      }
+
+      if (hits.length > 0) {
+        hits.forEach((found) => {
+          matchedMap.set(found.id, {
+            item: found,
+            teamOverride: rowTeam || batchDefaultTeam.trim(),
+          });
         });
       } else {
         notFound.push(rawKey);
