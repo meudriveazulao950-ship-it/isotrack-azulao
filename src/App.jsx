@@ -158,7 +158,9 @@ export default function App() {
   // Weekly scheduler search & Excel batch paste
   const [schedSearch, setSchedSearch] = useState('');
   const [schedArea, setSchedArea] = useState('TODAS');
+  const [schedSubView, setSchedSubView] = useState('PROGRAMADAS'); // 'PROGRAMADAS' | 'ADICIONAR'
   const [showBatchProgModal, setShowBatchProgModal] = useState(false);
+  const [exportDate, setExportDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [batchPasteText, setBatchPasteText] = useState('');
   const [batchDefaultTeam, setBatchDefaultTeam] = useState('');
 
@@ -645,6 +647,7 @@ export default function App() {
     setBatchPasteText('');
     setBatchDefaultTeam('');
     setShowBatchProgModal(false);
+    setSchedSubView('PROGRAMADAS');
   };
 
   const handleClearActiveWeek = async () => {
@@ -677,7 +680,113 @@ export default function App() {
     showToast(`🧹 Programação da Sem-${activeWeek} limpa (${inWeek.length} itens removidos).`);
   };
 
-  // Export CSV for Excel
+  // Helper to download CSV
+  const downloadCSVFile = (header, rows, filename) => {
+    const csvContent = '\uFEFF' + [header.join(';'), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+  };
+
+  // 1) Exportar Avanços do Dia (RDO Diário)
+  const handleExportDailyCSV = () => {
+    const [yyyy, mm, dd] = exportDate.split('-');
+    const targetBrDate = `${dd}/${mm}/${yyyy}`;
+
+    const dailyItems = items.filter((it) =>
+      String(it.updatedAt || '').startsWith(targetBrDate)
+    );
+
+    const prevPctMap = new Map();
+    [...auditLogs].reverse().forEach((log) => {
+      if (String(log.fieldTime || '').startsWith(targetBrDate)) {
+        if (!prevPctMap.has(log.itemId)) {
+          prevPctMap.set(log.itemId, Number(log.oldPct) || 0);
+        }
+      }
+    });
+
+    if (dailyItems.length === 0) {
+      showToast(`⚠️ Nenhum apontamento registrado em ${targetBrDate}.`);
+      return;
+    }
+
+    const header = [
+      'DATA_RDO', 'ID', 'TIPO', 'TAG_LINHA_EQUIP', 'ISOMETRICO_DOC', 'AREA',
+      'PASTA_STH', 'DN', 'AREA_PREVISTA_M2', 'AVANCO_ANTERIOR_PCT',
+      'AVANCO_ATUAL_PCT', 'PRODUCAO_DIA_M2', 'ACUMULADO_M2', 'SALDO_M2',
+      'SEMANA_PROG', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBS'
+    ];
+
+    const rows = dailyItems.map((it) => {
+      const oldP = prevPctMap.has(it.id) ? prevPctMap.get(it.id) : 0;
+      const deltaPct = Math.max(0, it.pct - oldP);
+      const prodDiaM2 = ((it.areaM2 * deltaPct) / 100).toFixed(2);
+      const exec = ((it.areaM2 * it.pct) / 100).toFixed(2);
+      const saldo = (it.areaM2 - (it.areaM2 * it.pct) / 100).toFixed(2);
+      return [
+        targetBrDate, it.id, it.tipoItem, `"${it.tag}"`, `"${it.iso}"`, `"${it.area}"`,
+        `"${it.pasta}"`, `"${it.dn}"`, it.areaM2.toFixed(2), oldP,
+        it.pct, prodDiaM2, exec, saldo, it.semProg,
+        `"${it.team}"`, `"${it.updatedBy}"`, `"${it.updatedAt}"`, `"${it.obs}"`
+      ].join(';');
+    });
+
+    downloadCSVFile(header, rows, `IsoTrack_RDO_Dia_${dd}-${mm}-${yyyy}.csv`);
+    showToast(`📅 Planilha do dia ${targetBrDate} exportada (${dailyItems.length} itens)!`);
+  };
+
+  // 2) Exportar Avanços da Semana Ativa (Programados na Semana + Movimentados nos últimos 7 dias)
+  const handleExportWeeklyCSV = () => {
+    const sevenDaysAgo = new Date();
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+    sevenDaysAgo.setHours(0, 0, 0, 0);
+
+    const parseBrDate = (str) => {
+      const m = String(str || '').match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+      if (!m) return null;
+      return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+    };
+
+    const weeklyItems = items.filter((it) => {
+      const inProg = String(it.semProg) === String(activeWeek);
+      const d = parseBrDate(it.updatedAt);
+      const inLast7d = d && d >= sevenDaysAgo && it.updatedBy !== 'Base Rev07 (09/12/26)';
+      return inProg || inLast7d;
+    });
+
+    if (weeklyItems.length === 0) {
+      showToast(`⚠️ Nenhum item programado ou movimentado na Sem-${activeWeek}.`);
+      return;
+    }
+
+    const header = [
+      'SEMANA_REF', 'ORIGEM', 'ID', 'TIPO', 'TAG_LINHA_EQUIP', 'ISOMETRICO_DOC',
+      'AREA', 'PASTA_STH', 'DN', 'AREA_PREVISTA_M2', 'AVANCO_PCT',
+      'AREA_EXECUTADA_M2', 'SALDO_M2', 'STATUS', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBS'
+    ];
+
+    const rows = weeklyItems.map((it) => {
+      const inProg = String(it.semProg) === String(activeWeek);
+      const origem = inProg ? `PROG. SEM-${activeWeek}` : 'EXTRA SEMANA';
+      const exec = ((it.areaM2 * it.pct) / 100).toFixed(2);
+      const saldo = (it.areaM2 - (it.areaM2 * it.pct) / 100).toFixed(2);
+      const status = it.pct >= 100 ? 'CONCLUÍDO' : it.pct > 0 ? 'EM ANDAMENTO' : 'PENDENTE';
+      return [
+        `Sem-${activeWeek}`, origem, it.id, it.tipoItem, `"${it.tag}"`, `"${it.iso}"`,
+        `"${it.area}"`, `"${it.pasta}"`, `"${it.dn}"`, it.areaM2.toFixed(2), it.pct,
+        exec, saldo, status, `"${it.team}"`, `"${it.updatedBy}"`, `"${it.updatedAt}"`, `"${it.obs}"`
+      ].join(';');
+    });
+
+    downloadCSVFile(header, rows, `IsoTrack_Sem-${activeWeek}_${new Date().toISOString().slice(0, 10)}.csv`);
+    showToast(`📆 Planilha da Sem-${activeWeek} exportada (${weeklyItems.length} itens)!`);
+  };
+
+  // 3) Exportar Base Completa (Todos os 1.586 itens)
   const handleExportCSV = () => {
     const header = [
       'ID', 'TIPO', 'TAG_LINHA_EQUIP', 'ISOMETRICO_DOC', 'AREA', 'MARCO',
@@ -694,14 +803,8 @@ export default function App() {
         `"${it.team}"`, `"${it.updatedBy}"`, `"${it.updatedAt}"`, `"${it.obs}"`
       ].join(';');
     });
-    const csvContent = '\uFEFF' + [header.join(';'), ...rows].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `IsoTrack_UTE_Azulao_Avanco_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    showToast('📊 Planilha CSV exportada com sucesso!');
+    downloadCSVFile(header, rows, `IsoTrack_UTE_Azulao_Geral_${new Date().toISOString().slice(0, 10)}.csv`);
+    showToast('📊 Planilha Geral completa exportada com sucesso!');
   };
 
   // ============================================================================
@@ -1044,112 +1147,242 @@ export default function App() {
         )}
 
         {/* ==================== TAB 2: PROGRAMAÇÃO SEMANAL ==================== */}
-        {activeTab === 'prog' && (
-          <div className="space-y-3">
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <div>
-                  <h2 className="font-extrabold text-base text-slate-900">Programação Semanal (Multi-Áreas & Sistemas)</h2>
-                  <p className="text-xs text-slate-500">Selecione linhas e equipamentos de qualquer área para compor a meta da semana.</p>
+        {activeTab === 'prog' && (() => {
+          const scheduledList = items.filter((it) => {
+            if (String(it.semProg) !== String(activeWeek)) return false;
+            if (schedArea !== 'TODAS' && it.area !== schedArea) return false;
+            if (schedSearch.trim()) {
+              const q = schedSearch.toLowerCase();
+              return `${it.tag} ${it.iso} ${it.area} ${it.team}`.toLowerCase().includes(q);
+            }
+            return true;
+          });
+
+          const availableToAddList = items.filter((it) => {
+            if (String(it.semProg) === String(activeWeek)) return false;
+            if (schedArea !== 'TODAS' && it.area !== schedArea) return false;
+            if (schedSearch.trim()) {
+              const q = schedSearch.toLowerCase();
+              return `${it.tag} ${it.iso} ${it.area}`.toLowerCase().includes(q);
+            }
+            return it.pct < 100;
+          });
+
+          return (
+            <div className="space-y-3">
+              <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-extrabold text-base text-slate-900">Programação Semanal</h2>
+                    <p className="text-xs text-slate-500">Acompanhe exclusivamente as linhas programadas da semana ou adicione novas.</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-bold text-slate-600">Semana:</label>
+                    <select
+                      value={activeWeek}
+                      onChange={(e) => setActiveWeek(e.target.value)}
+                      className="bg-slate-900 text-amber-400 font-extrabold text-xs px-3 py-2 rounded-xl"
+                    >
+                      {['145', '146', '147', '148', '149', '150', '151', '152'].map((w) => (
+                        <option key={w} value={w}>Sem-{w}</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <label className="text-xs font-bold text-slate-600">Semana Ativa:</label>
-                  <select
-                    value={activeWeek}
-                    onChange={(e) => setActiveWeek(e.target.value)}
-                    className="bg-slate-900 text-amber-400 font-extrabold text-xs px-3 py-2 rounded-xl"
+
+                {/* Weekly Adherence KPIs */}
+                <div className="grid grid-cols-3 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">Programado Sem-{activeWeek}</span>
+                    <span className="text-sm font-black text-slate-900">{kpis.weekProgM2.toFixed(1)} m²</span>
+                    <span className="text-[10px] text-slate-400 block">{kpis.weekCount} itens</span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">Realizado na Semana</span>
+                    <span className="text-sm font-black text-emerald-700">{kpis.weekExecM2.toFixed(1)} m²</span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">Aderência Semanal</span>
+                    <span className="text-sm font-black text-amber-600">{kpis.weekAdherence.toFixed(1)}%</span>
+                  </div>
+                </div>
+
+                {/* Sub-tabs: Somente Programadas vs Adicionar Linhas */}
+                <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setSchedSubView('PROGRAMADAS')}
+                    className={`py-2.5 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+                      schedSubView === 'PROGRAMADAS'
+                        ? 'bg-slate-900 text-amber-400 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
                   >
-                    {['145', '146', '147', '148', '149', '150', '151', '152'].map((w) => (
-                      <option key={w} value={w}>Sem-{w}</option>
+                    <Calendar className="w-3.5 h-3.5" /> Programadas Sem-{activeWeek} ({kpis.weekCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSchedSubView('ADICIONAR')}
+                    className={`py-2.5 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+                      schedSubView === 'ADICIONAR'
+                        ? 'bg-slate-900 text-amber-400 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Incluir Linhas Manualmente
+                  </button>
+                </div>
+
+                {/* Batch Excel Paste & Clear Week Actions */}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!user?.canSchedule) {
+                        showToast('Apenas Supervisor, Coordenador, Planejamento ou Engenheiro podem programar a semana.');
+                        return;
+                      }
+                      setShowBatchProgModal(true);
+                    }}
+                    className="flex-1 min-w-[200px] bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs px-3.5 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shadow-xs transition"
+                  >
+                    <ClipboardList className="w-4 h-4" /> Colar Programação do Excel (Lote)
+                  </button>
+
+                  {kpis.weekCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearActiveWeek}
+                      className="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-bold text-xs px-3 py-2.5 rounded-xl flex items-center justify-center gap-1 transition"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Limpar Sem-{activeWeek}
+                    </button>
+                  )}
+                </div>
+
+                {/* Search & Area Filter */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    placeholder={
+                      schedSubView === 'PROGRAMADAS'
+                        ? `Filtrar dentro das ${kpis.weekCount} programadas da Sem-${activeWeek}...`
+                        : `Buscar na base para incluir na Sem-${activeWeek}...`
+                    }
+                    value={schedSearch}
+                    onChange={(e) => setSchedSearch(e.target.value)}
+                    className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"
+                  />
+                  <select
+                    value={schedArea}
+                    onChange={(e) => setSchedArea(e.target.value)}
+                    className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold"
+                  >
+                    {uniqueAreas.map((a) => (
+                      <option key={a} value={a}>{a === 'TODAS' ? 'Filtrar Área: Todas' : a}</option>
                     ))}
                   </select>
                 </div>
               </div>
 
-              {/* Weekly Adherence KPIs */}
-              <div className="grid grid-cols-3 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
-                <div>
-                  <span className="text-[11px] text-slate-500 block">Programado Sem-{activeWeek}</span>
-                  <span className="text-sm font-black text-slate-900">{kpis.weekProgM2.toFixed(1)} m²</span>
-                  <span className="text-[10px] text-slate-400 block">{kpis.weekCount} itens</span>
+              {/* SUB-ABA A: SOMENTE LINHAS PROGRAMADAS DA SEMANA */}
+              {schedSubView === 'PROGRAMADAS' && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between px-1 text-xs text-slate-500 font-semibold">
+                    <span>Mostrando apenas itens programados na Sem-{activeWeek} ({scheduledList.length})</span>
+                    <span>Toque no card para apontar avanço</span>
+                  </div>
+
+                  {scheduledList.length === 0 ? (
+                    <div className="bg-white rounded-2xl p-8 text-center border border-slate-200 space-y-2">
+                      <p className="text-sm font-bold text-slate-700">
+                        Nenhuma linha programada na Sem-{activeWeek} ainda.
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Use o botão <strong>"Colar Programação do Excel (Lote)"</strong> acima ou clique em <strong>"Incluir Linhas Manualmente"</strong>.
+                      </p>
+                    </div>
+                  ) : (
+                    scheduledList.map((it) => {
+                      const isDone = it.pct >= 100;
+                      return (
+                        <div
+                          key={it.id}
+                          onClick={() => openFieldModal(it)}
+                          className={`bg-white p-3.5 rounded-2xl border shadow-xs flex items-center justify-between gap-2 cursor-pointer transition active:scale-[0.99] ${
+                            isDone
+                              ? 'border-emerald-300 bg-emerald-50/40'
+                              : 'border-amber-400 bg-amber-50/20 hover:border-amber-500'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-100 text-amber-900">
+                                SEM-{activeWeek}
+                              </span>
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                                {it.tipoItem} {it.dn && it.dn !== '-' ? `• Ø ${it.dn}` : ''}
+                              </span>
+                              {it.team && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 truncate max-w-[160px]">
+                                  {it.team}
+                                </span>
+                              )}
+                            </div>
+                            <h4 className="font-extrabold text-xs sm:text-sm text-slate-900 break-all">{it.tag}</h4>
+                            <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                              {it.area} • <strong>{it.areaM2.toFixed(2)} m²</strong> • ISO: {it.iso}
+                            </p>
+                            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-2">
+                              <div
+                                className={`h-full ${isDone ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                                style={{ width: `${it.pct}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col items-end gap-1.5 shrink-0">
+                            <span
+                              className={`text-xs font-black px-2.5 py-1 rounded-xl ${
+                                isDone
+                                  ? 'bg-emerald-600 text-white'
+                                  : it.pct > 0
+                                  ? 'bg-amber-500 text-slate-950'
+                                  : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {it.pct}%
+                            </span>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleWeeklyItem(it);
+                              }}
+                              className="text-[10px] font-bold text-red-600 hover:text-red-800 bg-red-50 hover:bg-red-100 border border-red-200 px-2 py-1 rounded-lg transition"
+                            >
+                              Remover
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
-                <div>
-                  <span className="text-[11px] text-slate-500 block">Realizado na Semana</span>
-                  <span className="text-sm font-black text-emerald-700">{kpis.weekExecM2.toFixed(1)} m²</span>
-                </div>
-                <div>
-                  <span className="text-[11px] text-slate-500 block">Aderência Semanal</span>
-                  <span className="text-sm font-black text-amber-600">{kpis.weekAdherence.toFixed(1)}%</span>
-                </div>
-              </div>
+              )}
 
-              {/* Batch Excel Paste & Clear Week Actions */}
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!user?.canSchedule) {
-                      showToast('Apenas Supervisor, Coordenador, Planejamento ou Engenheiro podem programar a semana.');
-                      return;
-                    }
-                    setShowBatchProgModal(true);
-                  }}
-                  className="flex-1 min-w-[200px] bg-slate-900 hover:bg-slate-800 text-amber-400 font-extrabold text-xs px-3.5 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shadow-xs transition"
-                >
-                  <ClipboardList className="w-4 h-4" /> Colar Programação do Excel (Lote)
-                </button>
+              {/* SUB-ABA B: INCLUIR LINHAS MANUALMENTE DA BASE */}
+              {schedSubView === 'ADICIONAR' && (
+                <div className="space-y-2">
+                  <div className="px-1 text-xs text-slate-500 font-semibold">
+                    Exibindo {Math.min(60, availableToAddList.length)} de {availableToAddList.length} itens disponíveis fora da Sem-{activeWeek}
+                  </div>
 
-                {kpis.weekCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleClearActiveWeek}
-                    className="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-bold text-xs px-3 py-2.5 rounded-xl flex items-center justify-center gap-1 transition"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" /> Limpar Sem-{activeWeek}
-                  </button>
-                )}
-              </div>
-
-              {/* Search & Add items to the active week */}
-              <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  placeholder="Buscar TAG para incluir/remover da Sem-146..."
-                  value={schedSearch}
-                  onChange={(e) => setSchedSearch(e.target.value)}
-                  className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"
-                />
-                <select
-                  value={schedArea}
-                  onChange={(e) => setSchedArea(e.target.value)}
-                  className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold"
-                >
-                  {uniqueAreas.map((a) => (
-                    <option key={a} value={a}>{a === 'TODAS' ? 'Filtrar Área: Todas' : a}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              {items
-                .filter((it) => {
-                  if (schedArea !== 'TODAS' && it.area !== schedArea) return false;
-                  if (schedSearch.trim()) {
-                    const q = schedSearch.toLowerCase();
-                    return `${it.tag} ${it.iso} ${it.area}`.toLowerCase().includes(q);
-                  }
-                  return String(it.semProg) === String(activeWeek) || it.pct < 100;
-                })
-                .slice(0, 50)
-                .map((it) => {
-                  const isInWeek = String(it.semProg) === String(activeWeek);
-                  return (
+                  {availableToAddList.slice(0, 60).map((it) => (
                     <div
                       key={it.id}
-                      className={`bg-white p-3 rounded-xl border flex items-center justify-between gap-2 ${
-                        isInWeek ? 'border-amber-400 bg-amber-50/40' : 'border-slate-200'
-                      }`}
+                      className="bg-white p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
@@ -1162,21 +1395,19 @@ export default function App() {
                       </div>
 
                       <button
+                        type="button"
                         onClick={() => toggleWeeklyItem(it)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-extrabold shrink-0 transition ${
-                          isInWeek
-                            ? 'bg-amber-500 text-slate-950'
-                            : 'bg-slate-900 text-white hover:bg-slate-700'
-                        }`}
+                        className="px-3 py-1.5 rounded-lg text-xs font-extrabold shrink-0 bg-slate-900 text-white hover:bg-slate-700 transition"
                       >
-                        {isInWeek ? `✓ Na Sem-${activeWeek}` : `+ Programar`}
+                        + Programar
                       </button>
                     </div>
-                  );
-                })}
+                  ))}
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* ==================== TAB 3: PAINEL GERENCIAL / PCP ==================== */}
         {activeTab === 'painel' && (
@@ -1205,18 +1436,46 @@ export default function App() {
               </div>
             </div>
 
-            {/* Export Button */}
-            <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="font-extrabold text-sm text-slate-900">Exportação para Planilha Mestra & RDO</h3>
-                <p className="text-xs text-slate-500">Baixe todos os 1.586 itens atualizados em CSV compatível com Excel.</p>
+            {/* Export Buttons: Dia, Semana e Geral */}
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-extrabold text-sm text-slate-900">Exportação de Relatórios (Excel / CSV)</h3>
+                  <p className="text-xs text-slate-500">Extraia somente os avanços do dia (RDO), o fechamento da semana ou a base completa.</p>
+                </div>
+                <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
+                  <label className="text-[11px] font-bold text-slate-600">Data do Dia:</label>
+                  <input
+                    type="date"
+                    value={exportDate}
+                    onChange={(e) => setExportDate(e.target.value)}
+                    className="bg-transparent text-xs font-extrabold text-slate-900 focus:outline-none"
+                  />
+                </div>
               </div>
-              <button
-                onClick={handleExportCSV}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm"
-              >
-                <Download className="w-4 h-4" /> Exportar CSV / Excel
-              </button>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  onClick={handleExportDailyCSV}
+                  className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs px-3.5 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shadow-xs transition"
+                >
+                  <Download className="w-4 h-4" /> Avanços do Dia ({exportDate.split('-').reverse().slice(0, 2).join('/')})
+                </button>
+
+                <button
+                  onClick={handleExportWeeklyCSV}
+                  className="bg-slate-900 hover:bg-slate-800 text-amber-400 font-extrabold text-xs px-3.5 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shadow-xs transition"
+                >
+                  <Download className="w-4 h-4" /> Avanços Sem-{activeWeek}
+                </button>
+
+                <button
+                  onClick={handleExportCSV}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-3.5 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shadow-xs transition"
+                >
+                  <Download className="w-4 h-4" /> Base Geral ({items.length})
+                </button>
+              </div>
             </div>
 
             {/* EAP Packages Progress */}
