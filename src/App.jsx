@@ -1,10 +1,10 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Search, CheckCircle2, Clock, AlertTriangle, Wifi, WifiOff,
-  RefreshCw, UserCheck, HardHat, ClipboardList, RotateCcw,
-  Smartphone, Download, Upload, ShieldAlert, ChevronRight,
-  Layers, Filter, Send, Plus, Building2, Calendar, Award, Trash2,
-  Ruler, BarChart3, Copy, Wrench, Hammer
+  Search, CheckCircle2, Wifi, WifiOff,
+  HardHat, ClipboardList, RotateCcw,
+  Smartphone, Download, ChevronRight,
+  Layers, Plus, Calendar, Trash2,
+  BarChart3, Copy
 } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import {
@@ -14,7 +14,6 @@ import {
 import rawScopeData from './scopeData.json';
 import { firebaseConfig } from './firebaseConfig';
 
-// Initialize Firebase safely
 let db = null;
 const isFirebaseConfigured = firebaseConfig.apiKey && !firebaseConfig.apiKey.includes('COLE_SUA');
 
@@ -30,11 +29,10 @@ if (isFirebaseConfigured) {
   }
 }
 
-// Pesos físicos das 3 etapas de isolamento térmico
 const STAGE_WEIGHTS = {
-  isol: 0.50, // 50% Montagem de Isolamento (Lã, Isotubo, Painel)
-  fab: 0.20,  // 20% Fabricação da Funilaria na Oficina
-  mont: 0.30, // 30% Aplicação / Montagem da Funilaria em Campo
+  isol: 0.50,
+  fab: 0.20,
+  mont: 0.30,
 };
 
 const ROLES = [
@@ -62,14 +60,12 @@ const DEFAULT_FOREMEN = [
   'Encarregado 04 — Pipe Racks & BOP',
 ];
 
-// Helper: Desmembra a coluna DN para exportação Excel/CSV
 function parseDNDetails(rawDn, rawTag = '') {
   const dnStr = String(rawDn || '').trim();
   const tagStr = String(rawTag || '').trim();
   const combined = `${dnStr} ${tagStr}`;
 
   if (!dnStr || dnStr === '-') {
-    // Tenta extrair polegada da TAG se o DN vier vazio
     const tagInch = tagStr.match(/^(\d+(?:[.,/]\d+)?)\s*"/);
     return {
       dnOriginal: dnStr || '-',
@@ -80,7 +76,6 @@ function parseDNDetails(rawDn, rawTag = '') {
     };
   }
 
-  // 1. Polegada (ex: 6", 1 1/2", 14", 0.5", ou número puro de DN tipo 6 / 150)
   let dnPolegada = '-';
   const inchMatch = dnStr.match(/(\d+(?:\s+\d+\/\d+|[.,/]\d+)?)\s*(?:"|''|POL)/i);
   if (inchMatch) {
@@ -92,21 +87,18 @@ function parseDNDetails(rawDn, rawTag = '') {
     }
   }
 
-  // 2. Espessura em mm (ex: 50mm, 75 mm, 100MM, ESP 60)
   let espessuraMm = '-';
   const mmMatch = combined.match(/(\d+(?:[.,]\d+)?)\s*MM\b/i) || dnStr.match(/(?:ESP|E)[.:\s-]*(\d+(?:[.,]\d+)?)/i);
   if (mmMatch) {
     espessuraMm = `${mmMatch[1]} mm`;
   }
 
-  // 3. Tipo de revestimento / material (AL, INOX, GALV, LÃ, ISOTUBO, PAINEL)
   let revestimento = '-';
   const matMatch = combined.match(/\b(INOX|ALUM[IÍ]NIO|AL|GALV(?:ANIZADO)?|L[ÃA]\s*DE\s*ROCHA|ISOTUBO|PAINEL|CALCIUM|SILICATO)\b/i);
   if (matMatch) {
     revestimento = matMatch[1].toUpperCase();
   }
 
-  // 4. Restante / complemento limpo da string DN
   const parts = dnStr
     .split(/\s*[-/|;]\s*/)
     .map((p) => p.trim())
@@ -129,7 +121,7 @@ function hydrateInitialScope() {
     const initM = comp > 0 ? Number(((comp * pct) / 100).toFixed(2)) : 0;
     return {
       id: r[0],
-      tipoItem: r[1], // 'EQP' or 'TUB'
+      tipoItem: r[1],
       tag: r[2],
       iso: r[3],
       area: r[4],
@@ -156,7 +148,6 @@ function hydrateInitialScope() {
 }
 
 export default function App() {
-  // User profile state
   const [user, setUser] = useState(() => {
     try {
       const saved = localStorage.getItem('isotrack_user_v2');
@@ -178,7 +169,6 @@ export default function App() {
   });
   const [newForemanName, setNewForemanName] = useState('');
 
-  // Scope items state
   const [items, setItems] = useState(() => {
     try {
       const cached = localStorage.getItem('isotrack_items_v2');
@@ -190,7 +180,6 @@ export default function App() {
     return hydrateInitialScope();
   });
 
-  // Offline Queue & Network status
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [simulatedOffline, setSimulatedOffline] = useState(false);
   const effectiveOnline = isOnline && !simulatedOffline;
@@ -213,16 +202,14 @@ export default function App() {
     }
   });
 
-  // Navigation & Filters
-  const [activeTab, setActiveTab] = useState('campo'); // campo | prog | painel | retrabalho | app
+  const [activeTab, setActiveTab] = useState('campo');
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterType, setFilterType] = useState('TODOS'); // TODOS | TUB | EQP
+  const [filterType, setFilterType] = useState('TODOS');
   const [filterArea, setFilterArea] = useState('TODAS');
-  const [filterStatus, setFilterStatus] = useState('PENDENTES'); // TODOS | PENDENTES | ANDAMENTO | CONCLUIDOS | SEMANA
+  const [filterStatus, setFilterStatus] = useState('PENDENTES');
   const [activeWeek, setActiveWeek] = useState('146');
   const [visibleLimit, setVisibleLimit] = useState(60);
 
-  // Field update modal (3 Stages in Linear Meters for TUB, or % for EQP)
   const [selectedItem, setSelectedItem] = useState(null);
   const [isolMetersInput, setIsolMetersInput] = useState('0');
   const [fabMetersInput, setFabMetersInput] = useState('0');
@@ -234,15 +221,13 @@ export default function App() {
   const [obsInput, setObsInput] = useState('');
   const [toastMsg, setToastMsg] = useState('');
 
-  // Rework modal
   const [reworkItem, setReworkItem] = useState(null);
   const [reworkPct, setReworkPct] = useState(0);
   const [reworkReason, setReworkReason] = useState('');
 
-  // Weekly scheduler search & Excel batch paste
   const [schedSearch, setSchedSearch] = useState('');
   const [schedArea, setSchedArea] = useState('TODAS');
-  const [schedSubView, setSchedSubView] = useState('PROGRAMADAS'); // 'PROGRAMADAS' | 'RESUMO' | 'ADICIONAR'
+  const [schedSubView, setSchedSubView] = useState('PROGRAMADAS');
   const [showBatchProgModal, setShowBatchProgModal] = useState(false);
   const [includeNewInBatch, setIncludeNewInBatch] = useState(true);
   const [exportDate, setExportDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -254,7 +239,6 @@ export default function App() {
     setTimeout(() => setToastMsg(''), 3500);
   };
 
-  // Monitor browser online/offline
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
@@ -266,7 +250,6 @@ export default function App() {
     };
   }, []);
 
-  // Save items, queue, logs to localStorage for instant offline persistence
   useEffect(() => {
     try {
       localStorage.setItem('isotrack_items_v2', JSON.stringify(items));
@@ -283,7 +266,6 @@ export default function App() {
     localStorage.setItem('isotrack_logs_v2', JSON.stringify(auditLogs));
   }, [auditLogs]);
 
-  // Real-time Firestore listener
   useEffect(() => {
     if (!db) return;
     const unsub = onSnapshot(collection(db, 'isotrack_ute_azulao_items'), (snap) => {
@@ -332,7 +314,6 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Auto-flush pending offline queue when connection returns
   useEffect(() => {
     if (!effectiveOnline || pendingQueue.length === 0) return;
 
@@ -394,13 +375,11 @@ export default function App() {
     localStorage.removeItem('isotrack_user_v2');
   };
 
-  // Areas list
   const uniqueAreas = useMemo(() => {
     const setA = new Set(items.map((i) => i.area).filter(Boolean));
     return ['TODAS', ...Array.from(setA).sort()];
   }, [items]);
 
-  // Global KPIs
   const kpis = useMemo(() => {
     let totalM2 = 0;
     let execM2 = 0;
@@ -443,7 +422,6 @@ export default function App() {
     };
   }, [items, activeWeek]);
 
-  // Consolidated Weekly Report
   const weeklySummary = useMemo(() => {
     const weekItems = items.filter((it) => String(it.semProg) === String(activeWeek));
     const byTeamMap = new Map();
@@ -509,7 +487,6 @@ export default function App() {
     showToast('📋 Resumo da semana copiado para colar no WhatsApp!');
   };
 
-  // EAP breakdown
   const eapBreakdown = useMemo(() => {
     return EAP_PACKAGES.map((pkg) => {
       const matched = items.filter((it) =>
@@ -522,7 +499,6 @@ export default function App() {
     });
   }, [items]);
 
-  // Filtered list for Field tab
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((it) => {
@@ -540,7 +516,6 @@ export default function App() {
     });
   }, [items, searchQuery, filterType, filterArea, filterStatus, activeWeek]);
 
-  // Open Field Modal initializing the 3 stages
   const openFieldModal = (item) => {
     if (!user?.canEdit) {
       showToast('Perfil Gerência possui acesso somente leitura.');
@@ -549,7 +524,6 @@ export default function App() {
     setSelectedItem(item);
     const totalComp = Number(item.comp) || 0;
 
-    // Recupera valores das 3 etapas se já existirem, ou inicializa proporcional ao pct atual
     const iPct = item.isolPct !== undefined ? Number(item.isolPct) : Number(item.pct) || 0;
     const fPct = item.fabPct !== undefined ? Number(item.fabPct) : Number(item.pct) || 0;
     const mPct = item.montPct !== undefined ? Number(item.montPct) : Number(item.pct) || 0;
@@ -575,7 +549,6 @@ export default function App() {
     setObsInput(item.obs || '');
   };
 
-  // Real-time calculation of the 3 stages
   const modalCalc = useMemo(() => {
     if (!selectedItem) {
       return {
@@ -641,7 +614,6 @@ export default function App() {
     };
   }, [selectedItem, isolMetersInput, fabMetersInput, montMetersInput, isolPctInput, fabPctInput, montPctInput]);
 
-  // Confirm Field Update (Offline or Online)
   const handleConfirmFieldUpdate = async () => {
     if (!selectedItem) return;
     const clampedPct = modalCalc.weightedPct;
@@ -710,7 +682,6 @@ export default function App() {
     setSelectedItem(null);
   };
 
-  // Confirm Rework
   const handleConfirmRework = async () => {
     if (!reworkItem) return;
     if (!reworkReason.trim()) {
@@ -774,7 +745,6 @@ export default function App() {
     setReworkReason('');
   };
 
-  // Toggle item in Weekly Schedule
   const toggleWeeklyItem = async (item) => {
     if (!user?.canSchedule) {
       showToast('Apenas Supervisor, Coordenador, Planejamento ou Engenheiro podem programar a semana.');
@@ -799,7 +769,6 @@ export default function App() {
     }
   };
 
-  // Real-time parser for Excel Copy & Paste
   const batchParsedPreview = useMemo(() => {
     const rawLines = batchPasteText
       .split(/\r?\n/)
@@ -1007,7 +976,6 @@ export default function App() {
     showToast(`🧹 Programação da Sem-${activeWeek} limpa (${inWeek.length} itens removidos).`);
   };
 
-  // Helper to download CSV
   const downloadCSVFile = (header, rows, filename) => {
     const csvContent = '\uFEFF' + [header.join(';'), ...rows].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1018,7 +986,6 @@ export default function App() {
     a.click();
   };
 
-  // 1) Exportar Avanços do Dia (RDO Diário com DN desmembrado e 3 etapas)
   const handleExportDailyCSV = () => {
     const [yyyy, mm, dd] = exportDate.split('-');
     const targetBrDate = `${dd}/${mm}/${yyyy}`;
@@ -1082,7 +1049,6 @@ export default function App() {
     showToast(`📅 Planilha do dia ${targetBrDate} exportada (${dailyItems.length} itens)!`);
   };
 
-  // 2) Exportar Avanços da Semana Ativa
   const handleExportWeeklyCSV = () => {
     const sevenDaysAgo = new Date();
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
@@ -1146,7 +1112,6 @@ export default function App() {
     showToast(`📆 Planilha da Sem-${activeWeek} exportada (${weeklyItems.length} itens)!`);
   };
 
-  // 3) Exportar Base Completa
   const handleExportCSV = () => {
     const header = [
       'ID', 'TIPO', 'TAG_LINHA_EQUIP', 'ISOMETRICO_DOC', 'AREA', 'MARCO',
@@ -1183,9 +1148,6 @@ export default function App() {
     showToast('📊 Planilha Geral completa exportada com sucesso!');
   };
 
-  // ============================================================================
-  // LOGIN / ROLE SELECTION SCREEN
-  // ============================================================================
   if (!user) {
     return (
       <div className="min-h-screen bg-slate-900 text-white flex flex-col justify-center p-4">
@@ -1274,12 +1236,8 @@ export default function App() {
     );
   }
 
-  // ============================================================================
-  // MAIN APPLICATION SHELL
-  // ============================================================================
   return (
     <div className="min-h-screen bg-slate-100 pb-24 flex flex-col">
-      {/* TOP STATUS BAR */}
       <header className="bg-slate-900 text-white sticky top-0 z-30 shadow-md">
         <div className="max-w-5xl mx-auto px-3 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1305,7 +1263,6 @@ export default function App() {
           </button>
         </div>
 
-        {/* OFFLINE / ONLINE SYNC BANNER */}
         <div
           className={`px-3 py-1.5 text-xs font-semibold flex items-center justify-between ${
             effectiveOnline
@@ -1321,8 +1278,8 @@ export default function App() {
                   ? `SINCRONIZANDO (${pendingQueue.length} pendentes)...`
                   : isFirebaseConfigured
                   ? 'ONLINE • BANCO EM TEMPO REAL ATIVO'
-                  : 'ONLINE • MODO DEMONSTRAÇÃO (CONFIGURE FIREBASE P/ NUVEM)'
-                : `OFFLINE (ÁREA SEM SINAL) • ${pendingQueue.length} APONTAMENTO(S) NA FILA LOCAL`}
+                  : 'ONLINE • MODO DEMONSTRAÇÃO'
+                : `OFFLINE (ÁREA SEM SINAL) • ${pendingQueue.length} APONTAMENTO(S) NA FILA`}
             </span>
           </div>
 
@@ -1337,19 +1294,15 @@ export default function App() {
         </div>
       </header>
 
-      {/* TOAST NOTIFICATION */}
       {toastMsg && (
         <div className="fixed top-24 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-xl border border-amber-400/50 max-w-[92vw] text-center">
           {toastMsg}
         </div>
       )}
 
-      {/* MAIN CONTENT AREA */}
       <main className="max-w-5xl w-full mx-auto px-3 pt-3 flex-1">
-        {/* ==================== TAB 1: CAMPO ==================== */}
         {activeTab === 'campo' && (
           <div className="space-y-3">
-            {/* Search & Quick Filters */}
             <div className="bg-white p-3 rounded-2xl shadow-sm border border-slate-200 space-y-2.5">
               <div className="relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1413,7 +1366,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Results Counter */}
             <div className="flex items-center justify-between px-1 text-xs text-slate-500 font-medium">
               <span>Exibindo {Math.min(visibleLimit, filteredItems.length)} de {filteredItems.length} itens encontrados</span>
               {filterStatus === 'SEMANA' && (
@@ -1421,7 +1373,6 @@ export default function App() {
               )}
             </div>
 
-            {/* Cards List */}
             <div className="space-y-2.5">
               {filteredItems.slice(0, visibleLimit).map((item) => {
                 const isDone = item.pct >= 100;
@@ -1488,7 +1439,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* 3-Stage Mini Indicators when started */}
                     {compM > 0 && item.pct > 0 && (
                       <div className="grid grid-cols-3 gap-1.5 mt-2 text-[10px] font-semibold">
                         <div className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-slate-700 truncate">
@@ -1503,7 +1453,6 @@ export default function App() {
                       </div>
                     )}
 
-                    {/* Progress bar */}
                     <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2">
                       <div
                         className={`h-full transition-all ${isDone ? 'bg-emerald-500' : 'bg-amber-500'}`}
@@ -1548,7 +1497,6 @@ export default function App() {
           </div>
         )}
 
-        {/* ==================== TAB 2: PROGRAMAÇÃO SEMANAL ==================== */}
         {activeTab === 'prog' && (() => {
           const scheduledList = items.filter((it) => {
             if (String(it.semProg) !== String(activeWeek)) return false;
@@ -1592,7 +1540,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Weekly Adherence KPIs */}
                 <div className="grid grid-cols-3 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
                   <div>
                     <span className="text-[11px] text-slate-500 block">Programado Sem-{activeWeek}</span>
@@ -1611,7 +1558,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Sub-tabs */}
                 <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
                   <button
                     type="button"
@@ -1648,7 +1594,6 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Batch Excel Paste & Clear Week Actions */}
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -1675,7 +1620,6 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Search & Area Filter */}
                 {schedSubView !== 'RESUMO' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
@@ -1702,7 +1646,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* SUB-ABA A: SOMENTE LINHAS PROGRAMADAS DA SEMANA */}
               {schedSubView === 'PROGRAMADAS' && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between px-1 text-xs text-slate-500 font-semibold">
@@ -1791,7 +1734,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* SUB-ABA B: RESUMO CONSOLIDADO DA SEMANA */}
               {schedSubView === 'RESUMO' && (
                 <div className="space-y-3">
                   <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
@@ -1864,7 +1806,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* SUB-ABA C: INCLUIR LINHAS MANUALMENTE DA BASE */}
               {schedSubView === 'ADICIONAR' && (
                 <div className="space-y-2">
                   <div className="px-1 text-xs text-slate-500 font-semibold">
@@ -1901,10 +1842,8 @@ export default function App() {
           );
         })()}
 
-        {/* ==================== TAB 3: PAINEL GERENCIAL / PCP ==================== */}
         {activeTab === 'painel' && (
           <div className="space-y-3">
-            {/* Top Executive KPI Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
                 <span className="text-[11px] font-semibold text-slate-500">Escopo Total Ativo</span>
@@ -1928,7 +1867,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Export Buttons: Dia, Semana e Geral */}
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1970,7 +1908,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* EAP Packages Progress */}
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
               <h3 className="font-extrabold text-sm text-slate-900">Avanço por Pacote Executivo (EAP 1.0 a 6.0)</h3>
               {eapBreakdown.map((pkg) => (
@@ -1991,7 +1928,6 @@ export default function App() {
               ))}
             </div>
 
-            {/* Live Feed of Field Confirmations */}
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
               <h3 className="font-extrabold text-sm text-slate-900 mb-2">Feed Ao Vivo — Últimos Apontamentos de Campo</h3>
               {auditLogs.length === 0 ? (
@@ -2027,7 +1963,6 @@ export default function App() {
           </div>
         )}
 
-        {/* ==================== TAB 4: RETRABALHO ==================== */}
         {activeTab === 'retrabalho' && (
           <div className="space-y-3">
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
@@ -2061,215 +1996,3 @@ export default function App() {
                     >
                       Reabrir / Editar
                     </button>
-                  </div>
-                ))}
-            </div>
-          </div>
-        )}
-
-        {/* ==================== TAB 5: INSTALAR PWA & EQUIPES ==================== */}
-        {activeTab === 'app' && (
-          <div className="space-y-3">
-            <div className="bg-slate-900 text-white p-4 rounded-2xl shadow-md space-y-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">Instalação no Celular (Android & iOS)</span>
-              <h2 className="text-base font-extrabold">Como usar como Aplicativo em Campo</h2>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Abra o link enviado no WhatsApp enquanto estiver na área com Wi-Fi/4G do canteiro para carregar todas as <strong>{items.length.toLocaleString('pt-BR')} linhas e equipamentos</strong>. Depois, adicione à tela inicial:
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
-                <div className="bg-slate-800 p-3 rounded-xl border border-slate-700 text-xs space-y-1">
-                  <div className="font-extrabold text-amber-400">📱 Android (Google Chrome)</div>
-                  <p className="text-slate-300">1. Toque nos <strong>3 pontinhos (⋮)</strong> no canto superior direito.</p>
-                  <p className="text-slate-300">2. Selecione <strong>"Adicionar à tela inicial"</strong> ou <strong>"Instalar aplicativo"</strong>.</p>
-                  <p className="text-slate-300">3. Abra pelo ícone <strong>IsoTrack Azulão</strong> antes de ir para área sem sinal.</p>
-                </div>
-                <div className="bg-slate-800 p-3 rounded-xl border border-slate-700 text-xs space-y-1">
-                  <div className="font-extrabold text-amber-400">🍎 iPhone / iPad (Safari)</div>
-                  <p className="text-slate-300">1. Abra o link no navegador <strong>Safari</strong>.</p>
-                  <p className="text-slate-300">2. Toque no ícone <strong>Compartilhar</strong> (quadrado com seta para cima).</p>
-                  <p className="text-slate-300">3. Toque em <strong>"Adicionar à Tela de Início"</strong>.</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Manage Foremen List */}
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-              <h3 className="font-extrabold text-sm text-slate-900">Cadastro de Encarregados de Campo</h3>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="Ex.: Encarregado 05 — João Silva (STG #20)"
-                  value={newForemanName}
-                  onChange={(e) => setNewForemanName(e.target.value)}
-                  className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"
-                />
-                <button
-                  onClick={() => {
-                    if (!newForemanName.trim()) return;
-                    const updated = [...foremenList, newForemanName.trim()];
-                    setForemenList(updated);
-                    localStorage.setItem('isotrack_foremen', JSON.stringify(updated));
-                    setNewForemanName('');
-                    showToast('Encarregado adicionado à lista!');
-                  }}
-                  className="bg-slate-900 text-amber-400 font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-1"
-                >
-                  <Plus className="w-4 h-4" /> Adicionar
-                </button>
-              </div>
-              <div className="space-y-1.5">
-                {foremenList.map((f, idx) => (
-                  <div key={idx} className="text-xs bg-slate-50 px-3 py-2 rounded-lg border border-slate-200 flex items-center justify-between">
-                    <span className="font-semibold text-slate-700">{f}</span>
-                    <span className="text-[10px] text-emerald-600 font-bold">Ativo</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-      </main>
-
-      {/* ==================== FIELD UPDATE MODAL (3 STAGES IN LINEAR METERS) ==================== */}
-      {selectedItem && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 overflow-y-auto">
-          <div className="bg-white w-full max-w-md rounded-2xl p-4 sm:p-5 shadow-2xl border border-slate-200 space-y-3 my-auto">
-            {/* Header */}
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-800">
-                  {selectedItem.tipoItem === 'EQP' ? 'Equipamento Mecânico' : `Tubulação • Ø ${selectedItem.dn}`}
-                </span>
-                <h3 className="font-black text-sm sm:text-base text-slate-900 mt-1 break-all">{selectedItem.tag}</h3>
-                <p className="text-[11px] text-slate-500">
-                  {selectedItem.area} • Área: <strong>{selectedItem.areaM2.toFixed(2)} m²</strong>
-                  {modalCalc.hasLinear ? ` • Comp. Total: ${modalCalc.totalComp.toFixed(2)} m` : ''}
-                </p>
-              </div>
-
-              {modalCalc.hasLinear && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const maxStr = modalCalc.totalComp.toFixed(2);
-                    setIsolMetersInput(maxStr);
-                    setFabMetersInput(maxStr);
-                    setMontMetersInput(maxStr);
-                  }}
-                  className="bg-emerald-100 hover:bg-emerald-200 text-emerald-800 font-extrabold text-[10px] px-2.5 py-1.5 rounded-lg shrink-0 transition"
-                >
-                  Concluir 100%
-                </button>
-              )}
-            </div>
-
-            {/* 3 STAGES BLOCKS */}
-            <div className="space-y-2">
-              {/* STAGE 1: MONTAGEM ISOLAMENTO */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    1. Montagem Isolamento (Lã, Isotubo, Painel)
-                  </span>
-                  <span className="text-[10px] font-bold bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">
-                    Peso 50%
-                  </span>
-                </div>
-
-                {modalCalc.hasLinear ? (
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0"
-                        max={modalCalc.totalComp}
-                        value={isolMetersInput}
-                        onChange={(e) => setIsolMetersInput(e.target.value)}
-                        className="w-full bg-white border border-slate-300 rounded-lg pl-3 pr-8 py-1.5 text-sm font-black text-slate-900 focus:outline-none focus:border-amber-500"
-                      />
-                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">m</span>
-                    </div>
-                    <span className="text-[11px] font-semibold text-slate-500 shrink-0">
-                      de {modalCalc.totalComp.toFixed(1)}m
-                    </span>
-                    <span className="w-12 text-right text-xs font-black text-amber-700 shrink-0">
-                      {modalCalc.isolPct.toFixed(0)}%
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setIsolMetersInput(modalCalc.totalComp.toFixed(2))}
-                      className="text-[10px] font-extrabold bg-slate-900 text-amber-400 px-2 py-1.5 rounded-lg shrink-0"
-                    >
-                      100%
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1.5">
-                    {[0, 50, 100].map((v) => (
-                      <button
-                        type="button"
-                        key={v}
-                        onClick={() => setIsolPctInput(v)}
-                        className={`flex-1 py-1.5 rounded-lg text-xs font-extrabold border ${
-                          Number(isolPctInput) === v ? 'bg-amber-500 border-amber-600 text-slate-950' : 'bg-white border-slate-200 text-slate-700'
-                        }`}
-                      >
-                        {v}%
-                      </button>
-                    ))}
-                    <input
-                      type="number"
-                      min="0"
-                      max="100"
-                      value={isolPctInput}
-                      onChange={(e) => setIsolPctInput(e.target.value)}
-                      className="w-16 bg-white border border-slate-300 rounded-lg py-1.5 text-xs font-black text-center"
-                    />
-                  </div>
-                )}
-              </div>
-
-              {/* STAGE 2: FABRICAÇÃO FUNILARIA NA OFICINA */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                    <Wrench className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                    2. Fabricação Funilaria (Oficina)
-                  </span>
-                  <span className="text-[10px] font-bold bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">
-                    Peso 20%
-                  </span>
-                </div>
-
-                {modalCalc.hasLinear ? (
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0"
-                        max={modalCalc.totalComp}
-                        value={fabMetersInput}
-                        onChange={(e) => setFabMetersInput(e.target.value)}
-                        className="w-full bg-white border border-slate-300 rounded-lg pl-3 pr-8 py-1.5 text-sm font-black text-slate-900 focus:outline-none focus:border-amber-500"
-                      />
-                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">m</span>
-                    </div>
-                    <span className="text-[11px] font-semibold text-slate-500 shrink-0">
-                      de {modalCalc.totalComp.toFixed(1)}m
-                    </span>
-                    <span className="w-12 text-right text-xs font-black text-blue-700 shrink-0">
-                      {modalCalc.fabPct.toFixed(0)}%
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setFabMetersInput(modalCalc.totalComp.toFixed(2))}
-                      className="text-[10px] font-extrabold bg-slate-900 text-amber-400 px-2 py-1.5 rounded-lg shrink-0"
-                    >
-                      100%
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap
