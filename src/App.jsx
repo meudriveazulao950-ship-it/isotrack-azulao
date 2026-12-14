@@ -25,7 +25,7 @@ if (isFirebaseConfigured) {
   }
 }
 
-const STAGE_WEIGHTS = { isol: 0.50, fab: 0.20, mont: 0.30 };
+const STAGE_WEIGHTS = { isol: 0.60, mont: 0.40 };
 
 const ROLES = [
   { id: 'encarregado', label: 'Encarregado de Campo', desc: 'Apontamento diário de linhas e equipamentos', canEdit: true, canSchedule: false, canRework: false },
@@ -52,6 +52,13 @@ const DEFAULT_FOREMEN = [
   'Encarregado 04 — Pipe Racks & BOP',
 ];
 
+function sanitizeCsvText(val) {
+  return String(val ?? '')
+    .replace(/"/g, ' pol')
+    .replace(/[\r\n;]+/g, ' ')
+    .trim();
+}
+
 function parseDNDetails(rawDn, rawTag = '') {
   const dnStr = String(rawDn || '').trim();
   const tagStr = String(rawTag || '').trim();
@@ -59,16 +66,22 @@ function parseDNDetails(rawDn, rawTag = '') {
 
   if (!dnStr || dnStr === '-') {
     const tagInch = tagStr.match(/^(\d+(?:[.,/]\d+)?)\s*"/);
-    return { dnOriginal: dnStr || '-', dnPolegada: tagInch ? `${tagInch[1]}"` : '-', espessuraMm: '-', revestimento: '-', especComplemento: '-' };
+    return {
+      dnOriginal: sanitizeCsvText(dnStr || '-'),
+      dnPolegada: tagInch ? `${tagInch[1]} pol` : '-',
+      espessuraMm: '-',
+      revestimento: '-',
+      especComplemento: '-',
+    };
   }
 
   let dnPolegada = '-';
   const inchMatch = dnStr.match(/(\d+(?:\s+\d+\/\d+|[.,/]\d+)?)\s*(?:"|''|POL)/i);
   if (inchMatch) {
-    dnPolegada = `${inchMatch[1].trim()}"`;
+    dnPolegada = `${inchMatch[1].trim()} pol`;
   } else {
     const firstToken = dnStr.split(/[-/xX\s]+/)[0];
-    if (firstToken && /^\d+(?:[.,/]\d+)?$/.test(firstToken)) dnPolegada = `${firstToken}"`;
+    if (firstToken && /^\d+(?:[.,/]\d+)?$/.test(firstToken)) dnPolegada = `${firstToken} pol`;
   }
 
   const mmMatch = combined.match(/(\d+(?:[.,]\d+)?)\s*MM\b/i) || dnStr.match(/(?:ESP|E)[.:\s-]*(\d+(?:[.,]\d+)?)/i);
@@ -78,9 +91,15 @@ function parseDNDetails(rawDn, rawTag = '') {
   const revestimento = matMatch ? matMatch[1].toUpperCase() : '-';
 
   const parts = dnStr.split(/\s*[-/|;]\s*/).map((p) => p.trim()).filter(Boolean);
-  const especComplemento = parts.length > 1 ? parts.slice(1).join(' | ') : '-';
+  const especComplemento = parts.length > 1 ? sanitizeCsvText(parts.slice(1).join(' | ')) : '-';
 
-  return { dnOriginal: dnStr, dnPolegada, espessuraMm, revestimento, especComplemento };
+  return {
+    dnOriginal: sanitizeCsvText(dnStr),
+    dnPolegada,
+    espessuraMm,
+    revestimento,
+    especComplemento,
+  };
 }
 
 function hydrateInitialScope() {
@@ -91,7 +110,7 @@ function hydrateInitialScope() {
     return {
       id: r[0], tipoItem: r[1], tag: r[2], iso: r[3], area: r[4], marco: r[5],
       pasta: r[6], dn: r[7], comp, areaM2: Number(r[9]) || 0, mes: r[10] || '-',
-      pct, isolM: initM, fabM: initM, montM: initM, isolPct: pct, fabPct: pct, montPct: pct,
+      pct, isolM: initM, montM: initM, isolPct: pct, montPct: pct,
       semProg: r[12] || '', updatedBy: 'Base Rev07 (09/12/26)', updatedAt: '09/12/2026', team: '', obs: '',
     };
   });
@@ -130,10 +149,8 @@ export default function App() {
 
   const [selectedItem, setSelectedItem] = useState(null);
   const [isolMetersInput, setIsolMetersInput] = useState('0');
-  const [fabMetersInput, setFabMetersInput] = useState('0');
   const [montMetersInput, setMontMetersInput] = useState('0');
   const [isolPctInput, setIsolPctInput] = useState(0);
-  const [fabPctInput, setFabPctInput] = useState(0);
   const [montPctInput, setMontPctInput] = useState(0);
   const [teamInput, setTeamInput] = useState('');
   const [obsInput, setObsInput] = useState('');
@@ -182,9 +199,8 @@ export default function App() {
               area: data.area || 'PROGRAMAÇÃO EXTRA', marco: data.marco || '-', pasta: data.pasta || '-',
               dn: data.dn || '-', comp: Number(data.comp) || 0, areaM2: Number(data.areaM2) || 0,
               mes: data.mes || '-', pct: Number(data.pct) || 0,
-              isolM: Number(data.isolM) || 0, fabM: Number(data.fabM) || 0, montM: Number(data.montM) || 0,
+              isolM: Number(data.isolM) || 0, montM: Number(data.montM) || 0,
               isolPct: Number(data.isolPct) || Number(data.pct) || 0,
-              fabPct: Number(data.fabPct) || Number(data.pct) || 0,
               montPct: Number(data.montPct) || Number(data.pct) || 0,
               semProg: data.semProg || '', updatedBy: data.updatedBy || 'Nuvem Firebase',
               updatedAt: data.updatedAt || '-', team: data.team || '', obs: data.obs || '',
@@ -304,47 +320,44 @@ export default function App() {
     setSelectedItem(item);
     const totalComp = Number(item.comp) || 0;
     const iPct = item.isolPct !== undefined ? Number(item.isolPct) : Number(item.pct) || 0;
-    const fPct = item.fabPct !== undefined ? Number(item.fabPct) : Number(item.pct) || 0;
     const mPct = item.montPct !== undefined ? Number(item.montPct) : Number(item.pct) || 0;
-    setIsolPctInput(iPct); setFabPctInput(fPct); setMontPctInput(mPct);
+    setIsolPctInput(iPct);
+    setMontPctInput(mPct);
 
     if (totalComp > 0) {
       setIsolMetersInput((item.isolM !== undefined ? Number(item.isolM) : (totalComp * iPct) / 100).toFixed(2));
-      setFabMetersInput((item.fabM !== undefined ? Number(item.fabM) : (totalComp * fPct) / 100).toFixed(2));
       setMontMetersInput((item.montM !== undefined ? Number(item.montM) : (totalComp * mPct) / 100).toFixed(2));
     } else {
-      setIsolMetersInput('0'); setFabMetersInput('0'); setMontMetersInput('0');
+      setIsolMetersInput('0');
+      setMontMetersInput('0');
     }
     setTeamInput(item.team || user.name);
     setObsInput(item.obs || '');
   };
 
   const modalCalc = useMemo(() => {
-    if (!selectedItem) return { hasLinear: false, totalComp: 0, isolPct: 0, fabPct: 0, montPct: 0, isolM: 0, fabM: 0, montM: 0, weightedPct: 0, equivMeters: 0, execM2: 0 };
+    if (!selectedItem) return { hasLinear: false, totalComp: 0, isolPct: 0, montPct: 0, isolM: 0, montM: 0, weightedPct: 0, equivMeters: 0, execM2: 0 };
     const totalComp = Number(selectedItem.comp) || 0;
     const hasLinear = totalComp > 0;
-    let isolPct = 0, fabPct = 0, montPct = 0, isolM = 0, fabM = 0, montM = 0;
+    let isolPct = 0, montPct = 0, isolM = 0, montM = 0;
 
     if (hasLinear) {
       isolM = Math.min(totalComp, Math.max(0, Number(String(isolMetersInput).replace(',', '.')) || 0));
-      fabM = Math.min(totalComp, Math.max(0, Number(String(fabMetersInput).replace(',', '.')) || 0));
       montM = Math.min(totalComp, Math.max(0, Number(String(montMetersInput).replace(',', '.')) || 0));
       isolPct = (isolM / totalComp) * 100;
-      fabPct = (fabM / totalComp) * 100;
       montPct = (montM / totalComp) * 100;
     } else {
       isolPct = Math.min(100, Math.max(0, Number(isolPctInput) || 0));
-      fabPct = Math.min(100, Math.max(0, Number(fabPctInput) || 0));
       montPct = Math.min(100, Math.max(0, Number(montPctInput) || 0));
     }
 
-    const weightedPct = Math.min(100, Math.round((isolPct * STAGE_WEIGHTS.isol + fabPct * STAGE_WEIGHTS.fab + montPct * STAGE_WEIGHTS.mont) * 10) / 10);
+    const weightedPct = Math.min(100, Math.round((isolPct * STAGE_WEIGHTS.isol + montPct * STAGE_WEIGHTS.mont) * 10) / 10);
     return {
-      hasLinear, totalComp, isolPct, fabPct, montPct, isolM, fabM, montM, weightedPct,
+      hasLinear, totalComp, isolPct, montPct, isolM, montM, weightedPct,
       equivMeters: hasLinear ? (totalComp * weightedPct) / 100 : 0,
       execM2: (selectedItem.areaM2 * weightedPct) / 100,
     };
-  }, [selectedItem, isolMetersInput, fabMetersInput, montMetersInput, isolPctInput, fabPctInput, montPctInput]);
+  }, [selectedItem, isolMetersInput, montMetersInput, isolPctInput, montPctInput]);
 
   const handleConfirmFieldUpdate = async () => {
     if (!selectedItem) return;
@@ -354,14 +367,16 @@ export default function App() {
     const logId = `LOG-${Date.now()}`;
 
     const stageNote = modalCalc.hasLinear
-      ? `Isol: ${modalCalc.isolM.toFixed(1)}m | Fab.Ofic: ${modalCalc.fabM.toFixed(1)}m | Mont.Fun: ${modalCalc.montM.toFixed(1)}m (de ${modalCalc.totalComp.toFixed(1)}m)`
-      : `Isol: ${modalCalc.isolPct.toFixed(0)}% | Fab.Ofic: ${modalCalc.fabPct.toFixed(0)}% | Mont.Fun: ${modalCalc.montPct.toFixed(0)}%`;
+      ? `Isol. Lã: ${modalCalc.isolM.toFixed(1)}m (${modalCalc.isolPct.toFixed(0)}%) | Funilaria Campo: ${modalCalc.montM.toFixed(1)}m (${modalCalc.montPct.toFixed(0)}%) de ${modalCalc.totalComp.toFixed(1)}m`
+      : `Isol. Lã: ${modalCalc.isolPct.toFixed(0)}% | Funilaria Campo: ${modalCalc.montPct.toFixed(0)}%`;
 
-    const cleanObs = obsInput.replace(/Isol:\s*[\d.,]+(?:m|%).*$/, '').trim();
+    const cleanObs = obsInput.replace(/Isol(?:\.\s*Lã)?:\s*[\d.,]+(?:m|%).*$/, '').trim();
     const payload = {
       pct: clampedPct,
-      isolM: Number(modalCalc.isolM.toFixed(2)), fabM: Number(modalCalc.fabM.toFixed(2)), montM: Number(modalCalc.montM.toFixed(2)),
-      isolPct: Number(modalCalc.isolPct.toFixed(1)), fabPct: Number(modalCalc.fabPct.toFixed(1)), montPct: Number(modalCalc.montPct.toFixed(1)),
+      isolM: Number(modalCalc.isolM.toFixed(2)),
+      montM: Number(modalCalc.montM.toFixed(2)),
+      isolPct: Number(modalCalc.isolPct.toFixed(1)),
+      montPct: Number(modalCalc.montPct.toFixed(1)),
       team: teamInput.trim() || user.name,
       obs: [cleanObs, stageNote].filter(Boolean).join(' • '),
       updatedBy: `${user.name} (${user.roleLabel})`,
@@ -400,8 +415,8 @@ export default function App() {
     const adjM = comp > 0 ? Number(((comp * clampedPct) / 100).toFixed(2)) : 0;
 
     const payload = {
-      pct: clampedPct, isolM: adjM, fabM: adjM, montM: adjM,
-      isolPct: clampedPct, fabPct: clampedPct, montPct: clampedPct,
+      pct: clampedPct, isolM: adjM, montM: adjM,
+      isolPct: clampedPct, montPct: clampedPct,
       obs: `[RETRABALHO] ${reworkReason.trim()}`,
       updatedBy: `${user.name} (${user.roleLabel})`, updatedAt: `${dateStr} ${fieldTime}`,
     };
@@ -462,7 +477,7 @@ export default function App() {
         newItemsMap.set(nKey, {
           id: `EXT-${nKey}`, tipoItem: 'TUB', tag: cleanTag, iso: cleanTag, area: rowArea.toUpperCase(),
           marco: 'PROG. SEMANAL', pasta: '-', dn: '-', comp: rowNum, areaM2: rowNum, mes: '-',
-          pct: 0, isolM: 0, fabM: 0, montM: 0, isolPct: 0, fabPct: 0, montPct: 0,
+          pct: 0, isolM: 0, montM: 0, isolPct: 0, montPct: 0,
           semProg: String(activeWeek), team: rowTeam || batchDefaultTeam.trim(),
           obs: 'Incluída via Programação Semanal', updatedBy: `${user?.name || 'PCP'}`, updatedAt: new Date().toLocaleDateString('pt-BR'),
         });
@@ -524,25 +539,36 @@ export default function App() {
     const compTot = Number(it.comp) || 0;
     const compExec = ((compTot * it.pct) / 100).toFixed(2);
     const isolM = it.isolM !== undefined ? Number(it.isolM) : (compTot * it.pct) / 100;
-    const fabM = it.fabM !== undefined ? Number(it.fabM) : (compTot * it.pct) / 100;
     const montM = it.montM !== undefined ? Number(it.montM) : (compTot * it.pct) / 100;
     const isolPct = it.isolPct !== undefined ? Number(it.isolPct) : it.pct;
-    const fabPct = it.fabPct !== undefined ? Number(it.fabPct) : it.pct;
     const montPct = it.montPct !== undefined ? Number(it.montPct) : it.pct;
 
     return [
-      ...extraCols, it.id, it.tipoItem, `"${it.tag}"`, `"${it.iso}"`, `"${it.area}"`, `"${it.pasta}"`,
-      `"${dnInfo.dnOriginal}"`, `"${dnInfo.dnPolegada}"`, `"${dnInfo.espessuraMm}"`, `"${dnInfo.revestimento}"`, `"${dnInfo.especComplemento}"`,
-      compTot.toFixed(2), isolM.toFixed(2), isolPct.toFixed(1), fabM.toFixed(2), fabPct.toFixed(1),
-      montM.toFixed(2), montPct.toFixed(1), compExec, it.areaM2.toFixed(2), it.pct, exec, saldo,
-      it.semProg, `"${it.team}"`, `"${it.updatedBy}"`, `"${it.updatedAt}"`, `"${it.obs}"`
+      ...extraCols, it.id, it.tipoItem,
+      `"${sanitizeCsvText(it.tag)}"`,
+      `"${sanitizeCsvText(it.iso)}"`,
+      `"${sanitizeCsvText(it.area)}"`,
+      `"${sanitizeCsvText(it.pasta)}"`,
+      `"${dnInfo.dnOriginal}"`,
+      `"${dnInfo.dnPolegada}"`,
+      `"${dnInfo.espessuraMm}"`,
+      `"${dnInfo.revestimento}"`,
+      `"${dnInfo.especComplemento}"`,
+      compTot.toFixed(2), isolM.toFixed(2), isolPct.toFixed(1),
+      montM.toFixed(2), montPct.toFixed(1), compExec,
+      it.areaM2.toFixed(2), it.pct, exec, saldo,
+      it.semProg,
+      `"${sanitizeCsvText(it.team)}"`,
+      `"${sanitizeCsvText(it.updatedBy)}"`,
+      `"${sanitizeCsvText(it.updatedAt)}"`,
+      `"${sanitizeCsvText(it.obs)}"`
     ].join(';');
   };
 
   const COMMON_EXPORT_HEADERS = [
     'ID', 'TIPO', 'TAG_LINHA_EQUIP', 'ISOMETRICO_DOC', 'AREA', 'PASTA_STH',
     'DN_ORIGINAL', 'DN_POLEGADA', 'ESPESSURA_MM', 'TIPO_REVESTIMENTO', 'ESPEC_COMPLEMENTO',
-    'COMP_TOTAL_M', 'ISOLAMENTO_M', 'ISOLAMENTO_PCT', 'FAB_FUNILARIA_M', 'FAB_FUNILARIA_PCT',
+    'COMP_TOTAL_M', 'ISOLAMENTO_LA_M', 'ISOLAMENTO_LA_PCT',
     'MONT_FUNILARIA_M', 'MONT_FUNILARIA_PCT', 'COMP_EQUIV_EXEC_M', 'AREA_PREVISTA_M2',
     'AVANCO_PCT', 'AREA_EXECUTADA_M2', 'SALDO_M2', 'SEMANA_PROG', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBS'
   ];
@@ -705,10 +731,9 @@ export default function App() {
                       </div>
                     </div>
                     {compM > 0 && item.pct > 0 && (
-                      <div className="grid grid-cols-3 gap-1.5 mt-2 text-[10px] font-semibold">
-                        <div className="bg-slate-50 border rounded px-2 py-1">Isol: <strong>{(item.isolM ?? execM).toFixed(1)}m</strong></div>
-                        <div className="bg-slate-50 border rounded px-2 py-1">Fab: <strong>{(item.fabM ?? execM).toFixed(1)}m</strong></div>
-                        <div className="bg-slate-50 border rounded px-2 py-1">Mont: <strong>{(item.montM ?? execM).toFixed(1)}m</strong></div>
+                      <div className="grid grid-cols-2 gap-1.5 mt-2 text-[10px] font-semibold">
+                        <div className="bg-slate-50 border rounded px-2 py-1">Isol. Lã (60%): <strong>{(item.isolM ?? execM).toFixed(1)}m</strong></div>
+                        <div className="bg-slate-50 border rounded px-2 py-1">Funilaria Campo (40%): <strong>{(item.montM ?? execM).toFixed(1)}m</strong></div>
                       </div>
                     )}
                     <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2">
@@ -814,8 +839,8 @@ export default function App() {
             <div className="bg-white p-4 rounded-2xl border space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h3 className="font-extrabold text-sm">Exportação Excel / CSV (DN Desmembrado + 3 Etapas)</h3>
-                  <p className="text-xs text-slate-500">Separa DN_POLEGADA, ESPESSURA_MM, TIPO_REVESTIMENTO e metros de cada etapa.</p>
+                  <h3 className="font-extrabold text-sm">Exportação Excel / CSV (Isolamento Lã 60% + Funilaria 40%)</h3>
+                  <p className="text-xs text-slate-500">Colunas alinhadas com DN desmembrado e metros lineares de cada etapa.</p>
                 </div>
                 <input type="date" value={exportDate} onChange={(e) => setExportDate(e.target.value)} className="border rounded-xl px-2.5 py-1.5 text-xs font-bold" />
               </div>
@@ -876,20 +901,19 @@ export default function App() {
                 <p className="text-[11px] text-slate-500">{selectedItem.area} • {selectedItem.areaM2.toFixed(2)} m² {modalCalc.hasLinear ? `• Comp.: ${modalCalc.totalComp.toFixed(2)} m` : ''}</p>
               </div>
               {modalCalc.hasLinear && (
-                <button type="button" onClick={() => { const m = modalCalc.totalComp.toFixed(2); setIsolMetersInput(m); setFabMetersInput(m); setMontMetersInput(m); }}
+                <button type="button" onClick={() => { const m = modalCalc.totalComp.toFixed(2); setIsolMetersInput(m); setMontMetersInput(m); }}
                   className="bg-emerald-100 text-emerald-800 font-extrabold text-[10px] px-2.5 py-1.5 rounded-lg shrink-0">Concluir 100%</button>
               )}
             </div>
 
             {[
-              { label: '1. Montagem Isolamento (Lã, Isotubo, Painel)', weight: '50%', mVal: isolMetersInput, setM: setIsolMetersInput, pVal: isolPctInput, setP: setIsolPctInput, calcP: modalCalc.isolPct },
-              { label: '2. Fabricação Funilaria (Oficina)', weight: '20%', mVal: fabMetersInput, setM: setFabMetersInput, pVal: fabPctInput, setP: setFabPctInput, calcP: modalCalc.fabPct },
-              { label: '3. Aplicação / Montagem Funilaria', weight: '30%', mVal: montMetersInput, setM: setMontMetersInput, pVal: montPctInput, setP: setMontPctInput, calcP: modalCalc.montPct },
+              { label: '1. Isolamento de Lã (Manta, Isotubo, Painel)', weight: '60%', mVal: isolMetersInput, setM: setIsolMetersInput, pVal: isolPctInput, setP: setIsolPctInput, calcP: modalCalc.isolPct },
+              { label: '2. Aplicação / Montagem de Funilaria em Campo', weight: '40%', mVal: montMetersInput, setM: setMontMetersInput, pVal: montPctInput, setP: setMontPctInput, calcP: modalCalc.montPct },
             ].map((st, idx) => (
-              <div key={idx} className="bg-slate-50 border rounded-xl p-2.5 space-y-1.5">
+              <div key={idx} className="bg-slate-50 border rounded-xl p-3 space-y-1.5">
                 <div className="flex justify-between text-xs font-extrabold">
                   <span>{st.label}</span>
-                  <span className="text-[10px] bg-slate-200 px-1.5 py-0.5 rounded">Peso {st.weight}</span>
+                  <span className="text-[10px] bg-amber-100 text-amber-900 px-2 py-0.5 rounded">Peso {st.weight}</span>
                 </div>
                 {modalCalc.hasLinear ? (
                   <div className="flex items-center gap-2">
