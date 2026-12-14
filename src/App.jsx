@@ -3,7 +3,8 @@ import {
   Search, CheckCircle2, Clock, AlertTriangle, Wifi, WifiOff,
   RefreshCw, UserCheck, HardHat, ClipboardList, RotateCcw,
   Smartphone, Download, Upload, ShieldAlert, ChevronRight,
-  Layers, Filter, Send, Plus, Building2, Calendar, Award, Trash2
+  Layers, Filter, Send, Plus, Building2, Calendar, Award, Trash2,
+  Ruler, BarChart3, Copy, Wrench, Hammer
 } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import {
@@ -28,6 +29,13 @@ if (isFirebaseConfigured) {
     console.error('Firebase init error:', e);
   }
 }
+
+// Pesos físicos das 3 etapas de isolamento térmico
+const STAGE_WEIGHTS = {
+  isol: 0.50, // 50% Montagem de Isolamento (Lã, Isotubo, Painel)
+  fab: 0.20,  // 20% Fabricação da Funilaria na Oficina
+  mont: 0.30, // 30% Aplicação / Montagem da Funilaria em Campo
+};
 
 const ROLES = [
   { id: 'encarregado', label: 'Encarregado de Campo', desc: 'Apontamento diário de linhas e equipamentos (Offline/Online)', canEdit: true, canSchedule: false, canRework: false },
@@ -54,26 +62,97 @@ const DEFAULT_FOREMEN = [
   'Encarregado 04 — Pipe Racks & BOP',
 ];
 
+// Helper: Desmembra a coluna DN para exportação Excel/CSV
+function parseDNDetails(rawDn, rawTag = '') {
+  const dnStr = String(rawDn || '').trim();
+  const tagStr = String(rawTag || '').trim();
+  const combined = `${dnStr} ${tagStr}`;
+
+  if (!dnStr || dnStr === '-') {
+    // Tenta extrair polegada da TAG se o DN vier vazio
+    const tagInch = tagStr.match(/^(\d+(?:[.,/]\d+)?)\s*"/);
+    return {
+      dnOriginal: dnStr || '-',
+      dnPolegada: tagInch ? `${tagInch[1]}"` : '-',
+      espessuraMm: '-',
+      revestimento: '-',
+      especComplemento: '-',
+    };
+  }
+
+  // 1. Polegada (ex: 6", 1 1/2", 14", 0.5", ou número puro de DN tipo 6 / 150)
+  let dnPolegada = '-';
+  const inchMatch = dnStr.match(/(\d+(?:\s+\d+\/\d+|[.,/]\d+)?)\s*(?:"|''|POL)/i);
+  if (inchMatch) {
+    dnPolegada = `${inchMatch[1].trim()}"`;
+  } else {
+    const firstToken = dnStr.split(/[-/xX\s]+/)[0];
+    if (firstToken && /^\d+(?:[.,/]\d+)?$/.test(firstToken)) {
+      dnPolegada = `${firstToken}"`;
+    }
+  }
+
+  // 2. Espessura em mm (ex: 50mm, 75 mm, 100MM, ESP 60)
+  let espessuraMm = '-';
+  const mmMatch = combined.match(/(\d+(?:[.,]\d+)?)\s*MM\b/i) || dnStr.match(/(?:ESP|E)[.:\s-]*(\d+(?:[.,]\d+)?)/i);
+  if (mmMatch) {
+    espessuraMm = `${mmMatch[1]} mm`;
+  }
+
+  // 3. Tipo de revestimento / material (AL, INOX, GALV, LÃ, ISOTUBO, PAINEL)
+  let revestimento = '-';
+  const matMatch = combined.match(/\b(INOX|ALUM[IÍ]NIO|AL|GALV(?:ANIZADO)?|L[ÃA]\s*DE\s*ROCHA|ISOTUBO|PAINEL|CALCIUM|SILICATO)\b/i);
+  if (matMatch) {
+    revestimento = matMatch[1].toUpperCase();
+  }
+
+  // 4. Restante / complemento limpo da string DN
+  const parts = dnStr
+    .split(/\s*[-/|;]\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const especComplemento = parts.length > 1 ? parts.slice(1).join(' | ') : '-';
+
+  return {
+    dnOriginal: dnStr,
+    dnPolegada,
+    espessuraMm,
+    revestimento,
+    especComplemento,
+  };
+}
+
 function hydrateInitialScope() {
-  return rawScopeData.map((r) => ({
-    id: r[0],
-    tipoItem: r[1], // 'EQP' or 'TUB'
-    tag: r[2],
-    iso: r[3],
-    area: r[4],
-    marco: r[5],
-    pasta: r[6],
-    dn: r[7],
-    comp: Number(r[8]) || 0,
-    areaM2: Number(r[9]) || 0,
-    mes: r[10] || '-',
-    pct: Number(r[11]) || 0,
-    semProg: r[12] || '',
-    updatedBy: 'Base Rev07 (09/12/26)',
-    updatedAt: '09/12/2026',
-    team: '',
-    obs: '',
-  }));
+  return rawScopeData.map((r) => {
+    const comp = Number(r[8]) || 0;
+    const pct = Number(r[11]) || 0;
+    const initM = comp > 0 ? Number(((comp * pct) / 100).toFixed(2)) : 0;
+    return {
+      id: r[0],
+      tipoItem: r[1], // 'EQP' or 'TUB'
+      tag: r[2],
+      iso: r[3],
+      area: r[4],
+      marco: r[5],
+      pasta: r[6],
+      dn: r[7],
+      comp,
+      areaM2: Number(r[9]) || 0,
+      mes: r[10] || '-',
+      pct,
+      isolM: initM,
+      fabM: initM,
+      montM: initM,
+      isolPct: pct,
+      fabPct: pct,
+      montPct: pct,
+      semProg: r[12] || '',
+      updatedBy: 'Base Rev07 (09/12/26)',
+      updatedAt: '09/12/2026',
+      team: '',
+      obs: '',
+    };
+  });
 }
 
 export default function App() {
@@ -99,7 +178,7 @@ export default function App() {
   });
   const [newForemanName, setNewForemanName] = useState('');
 
-  // Scope items state (1,559 lines + 27 equipments = 1,586 items)
+  // Scope items state
   const [items, setItems] = useState(() => {
     try {
       const cached = localStorage.getItem('isotrack_items_v2');
@@ -143,9 +222,14 @@ export default function App() {
   const [activeWeek, setActiveWeek] = useState('146');
   const [visibleLimit, setVisibleLimit] = useState(60);
 
-  // Field update modal
+  // Field update modal (3 Stages in Linear Meters for TUB, or % for EQP)
   const [selectedItem, setSelectedItem] = useState(null);
-  const [pctInput, setPctInput] = useState(0);
+  const [isolMetersInput, setIsolMetersInput] = useState('0');
+  const [fabMetersInput, setFabMetersInput] = useState('0');
+  const [montMetersInput, setMontMetersInput] = useState('0');
+  const [isolPctInput, setIsolPctInput] = useState(0);
+  const [fabPctInput, setFabPctInput] = useState(0);
+  const [montPctInput, setMontPctInput] = useState(0);
   const [teamInput, setTeamInput] = useState('');
   const [obsInput, setObsInput] = useState('');
   const [toastMsg, setToastMsg] = useState('');
@@ -158,13 +242,12 @@ export default function App() {
   // Weekly scheduler search & Excel batch paste
   const [schedSearch, setSchedSearch] = useState('');
   const [schedArea, setSchedArea] = useState('TODAS');
-  const [schedSubView, setSchedSubView] = useState('PROGRAMADAS'); // 'PROGRAMADAS' | 'ADICIONAR'
+  const [schedSubView, setSchedSubView] = useState('PROGRAMADAS'); // 'PROGRAMADAS' | 'RESUMO' | 'ADICIONAR'
   const [showBatchProgModal, setShowBatchProgModal] = useState(false);
+  const [includeNewInBatch, setIncludeNewInBatch] = useState(true);
   const [exportDate, setExportDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [batchPasteText, setBatchPasteText] = useState('');
   const [batchDefaultTeam, setBatchDefaultTeam] = useState('');
-
-  const fileInputRef = useRef(null);
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -200,7 +283,7 @@ export default function App() {
     localStorage.setItem('isotrack_logs_v2', JSON.stringify(auditLogs));
   }, [auditLogs]);
 
-  // Real-time Firestore listener (when Firebase is configured)
+  // Real-time Firestore listener
   useEffect(() => {
     if (!db) return;
     const unsub = onSnapshot(collection(db, 'isotrack_ute_azulao_items'), (snap) => {
@@ -209,9 +292,42 @@ export default function App() {
       snap.forEach((docSnap) => {
         cloudUpdates[docSnap.id] = docSnap.data();
       });
-      setItems((prev) =>
-        prev.map((it) => (cloudUpdates[it.id] ? { ...it, ...cloudUpdates[it.id] } : it))
-      );
+      setItems((prev) => {
+        const existingIds = new Set(prev.map((it) => it.id));
+        const merged = prev.map((it) =>
+          cloudUpdates[it.id] ? { ...it, ...cloudUpdates[it.id] } : it
+        );
+        Object.entries(cloudUpdates).forEach(([docId, data]) => {
+          if (!existingIds.has(docId) && data && data.tag) {
+            merged.push({
+              id: docId,
+              tipoItem: data.tipoItem || 'TUB',
+              tag: data.tag,
+              iso: data.iso || '-',
+              area: data.area || 'PROGRAMAÇÃO EXTRA',
+              marco: data.marco || '-',
+              pasta: data.pasta || '-',
+              dn: data.dn || '-',
+              comp: Number(data.comp) || 0,
+              areaM2: Number(data.areaM2) || 0,
+              mes: data.mes || '-',
+              pct: Number(data.pct) || 0,
+              isolM: Number(data.isolM) || 0,
+              fabM: Number(data.fabM) || 0,
+              montM: Number(data.montM) || 0,
+              isolPct: Number(data.isolPct) || Number(data.pct) || 0,
+              fabPct: Number(data.fabPct) || Number(data.pct) || 0,
+              montPct: Number(data.montPct) || Number(data.pct) || 0,
+              semProg: data.semProg || '',
+              updatedBy: data.updatedBy || 'Nuvem Firebase',
+              updatedAt: data.updatedAt || '-',
+              team: data.team || '',
+              obs: data.obs || '',
+            });
+          }
+        });
+        return merged;
+      });
     });
     return () => unsub();
   }, []);
@@ -327,6 +443,72 @@ export default function App() {
     };
   }, [items, activeWeek]);
 
+  // Consolidated Weekly Report
+  const weeklySummary = useMemo(() => {
+    const weekItems = items.filter((it) => String(it.semProg) === String(activeWeek));
+    const byTeamMap = new Map();
+    const byAreaMap = new Map();
+
+    let totalCompM = 0;
+    let execCompM = 0;
+    let doneItems = 0;
+
+    weekItems.forEach((it) => {
+      const execArea = (it.areaM2 * it.pct) / 100;
+      const c = Number(it.comp) || 0;
+      totalCompM += c;
+      execCompM += (c * it.pct) / 100;
+      if (it.pct >= 100) doneItems += 1;
+
+      const teamKey = it.team?.trim() || 'Sem Encarregado Definido';
+      const tCur = byTeamMap.get(teamKey) || { name: teamKey, count: 0, done: 0, progM2: 0, execM2: 0, compM: 0 };
+      tCur.count += 1;
+      if (it.pct >= 100) tCur.done += 1;
+      tCur.progM2 += it.areaM2;
+      tCur.execM2 += execArea;
+      tCur.compM += c;
+      byTeamMap.set(teamKey, tCur);
+
+      const areaKey = it.area || 'Sem Área';
+      const aCur = byAreaMap.get(areaKey) || { name: areaKey, count: 0, done: 0, progM2: 0, execM2: 0 };
+      aCur.count += 1;
+      if (it.pct >= 100) aCur.done += 1;
+      aCur.progM2 += it.areaM2;
+      aCur.execM2 += execArea;
+      byAreaMap.set(areaKey, aCur);
+    });
+
+    const byTeam = Array.from(byTeamMap.values()).sort((a, b) => b.progM2 - a.progM2);
+    const byArea = Array.from(byAreaMap.values()).sort((a, b) => b.progM2 - a.progM2);
+
+    return {
+      totalItems: weekItems.length,
+      doneItems,
+      totalCompM,
+      execCompM,
+      byTeam,
+      byArea,
+    };
+  }, [items, activeWeek]);
+
+  const handleCopyWeeklyWhatsApp = () => {
+    const lines = [
+      `*PROGRAMAÇÃO SEMANAL ISOLAMENTO • SEM-${activeWeek}*`,
+      `UTE Azulão 950 MW`,
+      `• Total Programado: *${kpis.weekCount} itens* (${kpis.weekProgM2.toFixed(2)} m² | ${weeklySummary.totalCompM.toFixed(1)} m)`,
+      `• Executado na Semana: *${kpis.weekExecM2.toFixed(2)} m²* (${kpis.weekAdherence.toFixed(1)}%)`,
+      `• Concluídos 100%: *${weeklySummary.doneItems} / ${weeklySummary.totalItems}*`,
+      ``,
+      `*Por Frente / Encarregado:*`,
+      ...weeklySummary.byTeam.map((t) => {
+        const p = t.progM2 > 0 ? (t.execM2 / t.progM2) * 100 : 0;
+        return `- ${t.name}: ${t.count} linhas | ${t.progM2.toFixed(1)} m² (${p.toFixed(0)}% exec.)`;
+      }),
+    ];
+    navigator.clipboard?.writeText(lines.join('\n'));
+    showToast('📋 Resumo da semana copiado para colar no WhatsApp!');
+  };
+
   // EAP breakdown
   const eapBreakdown = useMemo(() => {
     return EAP_PACKAGES.map((pkg) => {
@@ -358,35 +540,136 @@ export default function App() {
     });
   }, [items, searchQuery, filterType, filterArea, filterStatus, activeWeek]);
 
-  // Open Field Modal
+  // Open Field Modal initializing the 3 stages
   const openFieldModal = (item) => {
     if (!user?.canEdit) {
       showToast('Perfil Gerência possui acesso somente leitura.');
       return;
     }
     setSelectedItem(item);
-    setPctInput(item.pct);
+    const totalComp = Number(item.comp) || 0;
+
+    // Recupera valores das 3 etapas se já existirem, ou inicializa proporcional ao pct atual
+    const iPct = item.isolPct !== undefined ? Number(item.isolPct) : Number(item.pct) || 0;
+    const fPct = item.fabPct !== undefined ? Number(item.fabPct) : Number(item.pct) || 0;
+    const mPct = item.montPct !== undefined ? Number(item.montPct) : Number(item.pct) || 0;
+
+    setIsolPctInput(iPct);
+    setFabPctInput(fPct);
+    setMontPctInput(mPct);
+
+    if (totalComp > 0) {
+      const iM = item.isolM !== undefined ? Number(item.isolM) : (totalComp * iPct) / 100;
+      const fM = item.fabM !== undefined ? Number(item.fabM) : (totalComp * fPct) / 100;
+      const mM = item.montM !== undefined ? Number(item.montM) : (totalComp * mPct) / 100;
+      setIsolMetersInput(iM.toFixed(2));
+      setFabMetersInput(fM.toFixed(2));
+      setMontMetersInput(mM.toFixed(2));
+    } else {
+      setIsolMetersInput('0');
+      setFabMetersInput('0');
+      setMontMetersInput('0');
+    }
+
     setTeamInput(item.team || user.name);
     setObsInput(item.obs || '');
   };
 
+  // Real-time calculation of the 3 stages
+  const modalCalc = useMemo(() => {
+    if (!selectedItem) {
+      return {
+        hasLinear: false,
+        totalComp: 0,
+        isolPct: 0,
+        fabPct: 0,
+        montPct: 0,
+        isolM: 0,
+        fabM: 0,
+        montM: 0,
+        weightedPct: 0,
+        equivMeters: 0,
+        execM2: 0,
+      };
+    }
+
+    const totalComp = Number(selectedItem.comp) || 0;
+    const hasLinear = totalComp > 0;
+
+    let isolPct = 0;
+    let fabPct = 0;
+    let montPct = 0;
+    let isolM = 0;
+    let fabM = 0;
+    let montM = 0;
+
+    if (hasLinear) {
+      isolM = Math.min(totalComp, Math.max(0, Number(String(isolMetersInput).replace(',', '.')) || 0));
+      fabM = Math.min(totalComp, Math.max(0, Number(String(fabMetersInput).replace(',', '.')) || 0));
+      montM = Math.min(totalComp, Math.max(0, Number(String(montMetersInput).replace(',', '.')) || 0));
+
+      isolPct = (isolM / totalComp) * 100;
+      fabPct = (fabM / totalComp) * 100;
+      montPct = (montM / totalComp) * 100;
+    } else {
+      isolPct = Math.min(100, Math.max(0, Number(isolPctInput) || 0));
+      fabPct = Math.min(100, Math.max(0, Number(fabPctInput) || 0));
+      montPct = Math.min(100, Math.max(0, Number(montPctInput) || 0));
+    }
+
+    const rawWeighted =
+      isolPct * STAGE_WEIGHTS.isol +
+      fabPct * STAGE_WEIGHTS.fab +
+      montPct * STAGE_WEIGHTS.mont;
+
+    const weightedPct = Math.min(100, Math.round(rawWeighted * 10) / 10);
+    const equivMeters = hasLinear ? (totalComp * weightedPct) / 100 : 0;
+    const execM2 = (selectedItem.areaM2 * weightedPct) / 100;
+
+    return {
+      hasLinear,
+      totalComp,
+      isolPct,
+      fabPct,
+      montPct,
+      isolM,
+      fabM,
+      montM,
+      weightedPct,
+      equivMeters,
+      execM2,
+    };
+  }, [selectedItem, isolMetersInput, fabMetersInput, montMetersInput, isolPctInput, fabPctInput, montPctInput]);
+
   // Confirm Field Update (Offline or Online)
   const handleConfirmFieldUpdate = async () => {
     if (!selectedItem) return;
-    const clampedPct = Math.min(100, Math.max(0, Number(pctInput) || 0));
+    const clampedPct = modalCalc.weightedPct;
     const fieldTime = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const dateStr = new Date().toLocaleDateString('pt-BR');
     const logId = `LOG-${Date.now()}`;
 
+    const stageSummaryNote = modalCalc.hasLinear
+      ? `Isol: ${modalCalc.isolM.toFixed(1)}m | Fab.Ofic: ${modalCalc.fabM.toFixed(1)}m | Mont.Fun: ${modalCalc.montM.toFixed(1)}m (de ${modalCalc.totalComp.toFixed(1)}m)`
+      : `Isol: ${modalCalc.isolPct.toFixed(0)}% | Fab.Ofic: ${modalCalc.fabPct.toFixed(0)}% | Mont.Fun: ${modalCalc.montPct.toFixed(0)}%`;
+
+    const cleanUserObs = obsInput.replace(/Isol:\s*[\d.,]+(?:m|%).*$/, '').trim();
+    const finalObs = [cleanUserObs, stageSummaryNote].filter(Boolean).join(' • ');
+
     const payload = {
       pct: clampedPct,
+      isolM: Number(modalCalc.isolM.toFixed(2)),
+      fabM: Number(modalCalc.fabM.toFixed(2)),
+      montM: Number(modalCalc.montM.toFixed(2)),
+      isolPct: Number(modalCalc.isolPct.toFixed(1)),
+      fabPct: Number(modalCalc.fabPct.toFixed(1)),
+      montPct: Number(modalCalc.montPct.toFixed(1)),
       team: teamInput.trim() || user.name,
-      obs: obsInput.trim(),
+      obs: finalObs,
       updatedBy: `${user.name} (${user.roleLabel})`,
       updatedAt: `${dateStr} ${fieldTime}`,
     };
 
-    // Update local state immediately
     setItems((prev) =>
       prev.map((it) => (it.id === selectedItem.id ? { ...it, ...payload } : it))
     );
@@ -418,7 +701,7 @@ export default function App() {
           setPendingQueue((prev) => [...prev, { logId, itemId: selectedItem.id, payload }]);
         }
       }
-      showToast(`✅ Avanço de ${clampedPct}% confirmado e sincronizado!`);
+      showToast(`✅ Avanço de ${clampedPct}% (${modalCalc.equivMeters.toFixed(1)}m equiv.) confirmado!`);
     } else {
       setPendingQueue((prev) => [...prev, { logId, itemId: selectedItem.id, payload }]);
       showToast(`📴 Salvo offline no celular (${clampedPct}%). Sincronizará quando voltar o sinal.`);
@@ -438,9 +721,17 @@ export default function App() {
     const fieldTime = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const dateStr = new Date().toLocaleDateString('pt-BR');
     const logId = `RWK-${Date.now()}`;
+    const comp = Number(reworkItem.comp) || 0;
+    const adjM = comp > 0 ? Number(((comp * clampedPct) / 100).toFixed(2)) : 0;
 
     const payload = {
       pct: clampedPct,
+      isolM: adjM,
+      fabM: adjM,
+      montM: adjM,
+      isolPct: clampedPct,
+      fabPct: clampedPct,
+      montPct: clampedPct,
       obs: `[RETRABALHO] ${reworkReason.trim()}`,
       updatedBy: `${user.name} (${user.roleLabel})`,
       updatedAt: `${dateStr} ${fieldTime}`,
@@ -508,7 +799,7 @@ export default function App() {
     }
   };
 
-  // Real-time parser for Excel Copy & Paste (supports 1 col: TAG, or 2 cols: TAG + Equipe/Frente)
+  // Real-time parser for Excel Copy & Paste
   const batchParsedPreview = useMemo(() => {
     const rawLines = batchPasteText
       .split(/\r?\n/)
@@ -516,7 +807,7 @@ export default function App() {
       .filter(Boolean);
 
     if (rawLines.length === 0) {
-      return { matched: [], notFound: [], totalAreaM2: 0 };
+      return { matched: [], newItems: [], totalAreaM2: 0 };
     }
 
     const norm = (s) =>
@@ -524,7 +815,6 @@ export default function App() {
         .toUpperCase()
         .replace(/[^A-Z0-9]/g, '');
 
-    // Extrai o tronco base da linha (antes do "_" de módulo/spool, ex: 20LAB60BR002_UMY00Y-F1 -> 20LAB60BR002)
     const getBase = (s) => norm(String(s || '').split('_')[0]);
 
     const preparedItems = items.map((it) => ({
@@ -535,10 +825,9 @@ export default function App() {
     }));
 
     const matchedMap = new Map();
-    const notFound = [];
+    const newItemsMap = new Map();
 
     rawLines.forEach((line) => {
-      // Excel copies columns separated by Tab (\t); also accept semicolon (;)
       const parts = line.includes('\t')
         ? line.split('\t').map((p) => p.trim())
         : line.includes(';')
@@ -547,27 +836,26 @@ export default function App() {
 
       const rawKey = parts[0] || '';
       const rowTeam = parts[1] || '';
+      const rowArea = parts[2] || 'PROGRAMAÇÃO SEMANAL (EXTRA)';
+      const rowNum = Number(String(parts[3] || '').replace(',', '.')) || 0;
+
       const nKey = norm(rawKey);
       const bKey = getBase(rawKey);
 
-      // Ignore common header names
       if (!nKey || ['TAG', 'LINHA', 'TAGLINHA', 'TAGLINHAEQUIP', 'ISOMETRICO'].includes(nKey)) {
         return;
       }
 
-      // 1º: Busca exata por TAG ou Isométrico
       let hits = preparedItems
         .filter((p) => p.nt === nKey || (p.ni && p.ni !== '-' && p.ni === nKey))
         .map((p) => p.it);
 
-      // 2º: Busca parcial por TAG contida (ex: colou 20LAB60BR002 e na base está 14"-20LAB60BR002-CS2AA1)
       if (hits.length === 0 && nKey.length >= 6) {
         hits = preparedItems
           .filter((p) => p.nt.includes(nKey) || nKey.includes(p.nt))
           .map((p) => p.it);
       }
 
-      // 3º: Busca pelo tronco base sem sufixo de módulo/spool (ex: 20LAB60BR002_UMY00Y-F1 -> 20LAB60BR002)
       if (hits.length === 0 && bKey.length >= 6) {
         hits = preparedItems
           .filter((p) => p.bt === bKey || p.nt.includes(bKey))
@@ -582,23 +870,53 @@ export default function App() {
           });
         });
       } else {
-        notFound.push(rawKey);
+        const cleanTag = rawKey.toUpperCase().trim();
+        newItemsMap.set(nKey, {
+          id: `EXT-${nKey}`,
+          tipoItem: 'TUB',
+          tag: cleanTag,
+          iso: cleanTag,
+          area: rowArea.toUpperCase(),
+          marco: 'PROG. SEMANAL',
+          pasta: '-',
+          dn: '-',
+          comp: rowNum,
+          areaM2: rowNum,
+          mes: '-',
+          pct: 0,
+          isolM: 0,
+          fabM: 0,
+          montM: 0,
+          isolPct: 0,
+          fabPct: 0,
+          montPct: 0,
+          semProg: String(activeWeek),
+          team: rowTeam || batchDefaultTeam.trim(),
+          obs: 'Incluída via Programação Semanal',
+          updatedBy: `${user?.name || 'Planejamento'} (${user?.roleLabel || 'PCP'})`,
+          updatedAt: new Date().toLocaleDateString('pt-BR'),
+        });
       }
     });
 
     const matched = Array.from(matchedMap.values());
-    const totalAreaM2 = matched.reduce((acc, m) => acc + (Number(m.item.areaM2) || 0), 0);
+    const newItems = Array.from(newItemsMap.values());
+    const totalAreaM2 =
+      matched.reduce((acc, m) => acc + (Number(m.item.areaM2) || 0), 0) +
+      (includeNewInBatch ? newItems.reduce((acc, n) => acc + (Number(n.areaM2) || 0), 0) : 0);
 
-    return { matched, notFound, totalAreaM2 };
-  }, [batchPasteText, batchDefaultTeam, items]);
+    return { matched, newItems, totalAreaM2 };
+  }, [batchPasteText, batchDefaultTeam, items, includeNewInBatch, activeWeek, user]);
 
   const handleConfirmBatchSchedule = async () => {
     if (!user?.canSchedule) {
       showToast('Apenas Supervisor, Coordenador, Planejamento ou Engenheiro podem programar a semana.');
       return;
     }
-    const { matched } = batchParsedPreview;
-    if (matched.length === 0) {
+    const { matched, newItems } = batchParsedPreview;
+    const newToInsert = includeNewInBatch ? newItems : [];
+
+    if (matched.length === 0 && newToInsert.length === 0) {
       showToast('⚠️ Nenhuma TAG válida encontrada no texto colado.');
       return;
     }
@@ -610,24 +928,32 @@ export default function App() {
       updatesById.set(item.id, payload);
     });
 
-    // Update local state immediately
-    setItems((prev) =>
-      prev.map((it) => (updatesById.has(it.id) ? { ...it, ...updatesById.get(it.id) } : it))
-    );
+    setItems((prev) => {
+      const existingIds = new Set(prev.map((it) => it.id));
+      const updated = prev.map((it) =>
+        updatesById.has(it.id) ? { ...it, ...updatesById.get(it.id) } : it
+      );
+      const filteredNew = newToInsert.filter((n) => !existingIds.has(n.id));
+      return [...filteredNew, ...updated];
+    });
+
+    const allWriteEntries = [
+      ...Array.from(updatesById.entries()),
+      ...newToInsert.map((n) => [n.id, n]),
+    ];
 
     if (effectiveOnline && db) {
       try {
-        const entries = Array.from(updatesById.entries());
-        for (let i = 0; i < entries.length; i += 400) {
+        for (let i = 0; i < allWriteEntries.length; i += 400) {
           const batch = writeBatch(db);
-          entries.slice(i, i + 400).forEach(([itemId, payload]) => {
+          allWriteEntries.slice(i, i + 400).forEach(([itemId, payload]) => {
             batch.set(doc(db, 'isotrack_ute_azulao_items', itemId), payload, { merge: true });
           });
           await batch.commit();
         }
       } catch (err) {
         console.error('Erro ao gravar programação em lote no Firestore:', err);
-        const queued = Array.from(updatesById.entries()).map(([itemId, payload]) => ({
+        const queued = allWriteEntries.map(([itemId, payload]) => ({
           logId: `PRG-${Date.now()}-${itemId}`,
           itemId,
           payload,
@@ -635,7 +961,7 @@ export default function App() {
         setPendingQueue((prev) => [...prev, ...queued]);
       }
     } else if (!effectiveOnline) {
-      const queued = Array.from(updatesById.entries()).map(([itemId, payload]) => ({
+      const queued = allWriteEntries.map(([itemId, payload]) => ({
         logId: `PRG-${Date.now()}-${itemId}`,
         itemId,
         payload,
@@ -643,7 +969,8 @@ export default function App() {
       setPendingQueue((prev) => [...prev, ...queued]);
     }
 
-    showToast(`✅ ${matched.length} item(ns) programado(s) na Sem-${activeWeek}!`);
+    const totalAdded = matched.length + newToInsert.length;
+    showToast(`✅ ${totalAdded} item(ns) programado(s) na Sem-${activeWeek}!`);
     setBatchPasteText('');
     setBatchDefaultTeam('');
     setShowBatchProgModal(false);
@@ -691,7 +1018,7 @@ export default function App() {
     a.click();
   };
 
-  // 1) Exportar Avanços do Dia (RDO Diário)
+  // 1) Exportar Avanços do Dia (RDO Diário com DN desmembrado e 3 etapas)
   const handleExportDailyCSV = () => {
     const [yyyy, mm, dd] = exportDate.split('-');
     const targetBrDate = `${dd}/${mm}/${yyyy}`;
@@ -716,21 +1043,37 @@ export default function App() {
 
     const header = [
       'DATA_RDO', 'ID', 'TIPO', 'TAG_LINHA_EQUIP', 'ISOMETRICO_DOC', 'AREA',
-      'PASTA_STH', 'DN', 'AREA_PREVISTA_M2', 'AVANCO_ANTERIOR_PCT',
-      'AVANCO_ATUAL_PCT', 'PRODUCAO_DIA_M2', 'ACUMULADO_M2', 'SALDO_M2',
+      'PASTA_STH', 'DN_ORIGINAL', 'DN_POLEGADA', 'ESPESSURA_MM', 'TIPO_REVESTIMENTO', 'ESPEC_COMPLEMENTO',
+      'COMP_TOTAL_M', 'ISOLAMENTO_M', 'ISOLAMENTO_PCT', 'FAB_FUNILARIA_M', 'FAB_FUNILARIA_PCT',
+      'MONT_FUNILARIA_M', 'MONT_FUNILARIA_PCT', 'COMP_EQUIV_EXEC_M',
+      'AREA_PREVISTA_M2', 'AVANCO_ANTERIOR_PCT', 'AVANCO_ATUAL_PCT',
+      'PRODUCAO_DIA_M2', 'ACUMULADO_M2', 'SALDO_M2',
       'SEMANA_PROG', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBS'
     ];
 
     const rows = dailyItems.map((it) => {
+      const dnInfo = parseDNDetails(it.dn, it.tag);
       const oldP = prevPctMap.has(it.id) ? prevPctMap.get(it.id) : 0;
       const deltaPct = Math.max(0, it.pct - oldP);
       const prodDiaM2 = ((it.areaM2 * deltaPct) / 100).toFixed(2);
       const exec = ((it.areaM2 * it.pct) / 100).toFixed(2);
       const saldo = (it.areaM2 - (it.areaM2 * it.pct) / 100).toFixed(2);
+      const compTot = Number(it.comp) || 0;
+      const compExec = ((compTot * it.pct) / 100).toFixed(2);
+      const isolM = it.isolM !== undefined ? Number(it.isolM) : (compTot * it.pct) / 100;
+      const fabM = it.fabM !== undefined ? Number(it.fabM) : (compTot * it.pct) / 100;
+      const montM = it.montM !== undefined ? Number(it.montM) : (compTot * it.pct) / 100;
+      const isolPct = it.isolPct !== undefined ? Number(it.isolPct) : it.pct;
+      const fabPct = it.fabPct !== undefined ? Number(it.fabPct) : it.pct;
+      const montPct = it.montPct !== undefined ? Number(it.montPct) : it.pct;
+
       return [
         targetBrDate, it.id, it.tipoItem, `"${it.tag}"`, `"${it.iso}"`, `"${it.area}"`,
-        `"${it.pasta}"`, `"${it.dn}"`, it.areaM2.toFixed(2), oldP,
-        it.pct, prodDiaM2, exec, saldo, it.semProg,
+        `"${it.pasta}"`, `"${dnInfo.dnOriginal}"`, `"${dnInfo.dnPolegada}"`, `"${dnInfo.espessuraMm}"`,
+        `"${dnInfo.revestimento}"`, `"${dnInfo.especComplemento}"`,
+        compTot.toFixed(2), isolM.toFixed(2), isolPct.toFixed(1), fabM.toFixed(2), fabPct.toFixed(1),
+        montM.toFixed(2), montPct.toFixed(1), compExec,
+        it.areaM2.toFixed(2), oldP, it.pct, prodDiaM2, exec, saldo, it.semProg,
         `"${it.team}"`, `"${it.updatedBy}"`, `"${it.updatedAt}"`, `"${it.obs}"`
       ].join(';');
     });
@@ -739,7 +1082,7 @@ export default function App() {
     showToast(`📅 Planilha do dia ${targetBrDate} exportada (${dailyItems.length} itens)!`);
   };
 
-  // 2) Exportar Avanços da Semana Ativa (Programados na Semana + Movimentados nos últimos 7 dias)
+  // 2) Exportar Avanços da Semana Ativa
   const handleExportWeeklyCSV = () => {
     const sevenDaysAgo = new Date();
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
@@ -765,20 +1108,37 @@ export default function App() {
 
     const header = [
       'SEMANA_REF', 'ORIGEM', 'ID', 'TIPO', 'TAG_LINHA_EQUIP', 'ISOMETRICO_DOC',
-      'AREA', 'PASTA_STH', 'DN', 'AREA_PREVISTA_M2', 'AVANCO_PCT',
-      'AREA_EXECUTADA_M2', 'SALDO_M2', 'STATUS', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBS'
+      'AREA', 'PASTA_STH', 'DN_ORIGINAL', 'DN_POLEGADA', 'ESPESSURA_MM', 'TIPO_REVESTIMENTO', 'ESPEC_COMPLEMENTO',
+      'COMP_TOTAL_M', 'ISOLAMENTO_M', 'ISOLAMENTO_PCT', 'FAB_FUNILARIA_M', 'FAB_FUNILARIA_PCT',
+      'MONT_FUNILARIA_M', 'MONT_FUNILARIA_PCT', 'COMP_EQUIV_EXEC_M',
+      'AREA_PREVISTA_M2', 'AVANCO_PCT', 'AREA_EXECUTADA_M2', 'SALDO_M2',
+      'STATUS', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBS'
     ];
 
     const rows = weeklyItems.map((it) => {
+      const dnInfo = parseDNDetails(it.dn, it.tag);
       const inProg = String(it.semProg) === String(activeWeek);
       const origem = inProg ? `PROG. SEM-${activeWeek}` : 'EXTRA SEMANA';
       const exec = ((it.areaM2 * it.pct) / 100).toFixed(2);
       const saldo = (it.areaM2 - (it.areaM2 * it.pct) / 100).toFixed(2);
+      const compTot = Number(it.comp) || 0;
+      const compExec = ((compTot * it.pct) / 100).toFixed(2);
+      const isolM = it.isolM !== undefined ? Number(it.isolM) : (compTot * it.pct) / 100;
+      const fabM = it.fabM !== undefined ? Number(it.fabM) : (compTot * it.pct) / 100;
+      const montM = it.montM !== undefined ? Number(it.montM) : (compTot * it.pct) / 100;
+      const isolPct = it.isolPct !== undefined ? Number(it.isolPct) : it.pct;
+      const fabPct = it.fabPct !== undefined ? Number(it.fabPct) : it.pct;
+      const montPct = it.montPct !== undefined ? Number(it.montPct) : it.pct;
       const status = it.pct >= 100 ? 'CONCLUÍDO' : it.pct > 0 ? 'EM ANDAMENTO' : 'PENDENTE';
+
       return [
         `Sem-${activeWeek}`, origem, it.id, it.tipoItem, `"${it.tag}"`, `"${it.iso}"`,
-        `"${it.area}"`, `"${it.pasta}"`, `"${it.dn}"`, it.areaM2.toFixed(2), it.pct,
-        exec, saldo, status, `"${it.team}"`, `"${it.updatedBy}"`, `"${it.updatedAt}"`, `"${it.obs}"`
+        `"${it.area}"`, `"${it.pasta}"`, `"${dnInfo.dnOriginal}"`, `"${dnInfo.dnPolegada}"`,
+        `"${dnInfo.espessuraMm}"`, `"${dnInfo.revestimento}"`, `"${dnInfo.especComplemento}"`,
+        compTot.toFixed(2), isolM.toFixed(2), isolPct.toFixed(1), fabM.toFixed(2), fabPct.toFixed(1),
+        montM.toFixed(2), montPct.toFixed(1), compExec,
+        it.areaM2.toFixed(2), it.pct, exec, saldo, status, `"${it.team}"`,
+        `"${it.updatedBy}"`, `"${it.updatedAt}"`, `"${it.obs}"`
       ].join(';');
     });
 
@@ -786,19 +1146,35 @@ export default function App() {
     showToast(`📆 Planilha da Sem-${activeWeek} exportada (${weeklyItems.length} itens)!`);
   };
 
-  // 3) Exportar Base Completa (Todos os 1.586 itens)
+  // 3) Exportar Base Completa
   const handleExportCSV = () => {
     const header = [
       'ID', 'TIPO', 'TAG_LINHA_EQUIP', 'ISOMETRICO_DOC', 'AREA', 'MARCO',
-      'PASTA_STH', 'DN', 'COMP_M', 'AREA_PREVISTA_M2', 'AVANCO_PCT',
-      'AREA_EXECUTADA_M2', 'SALDO_M2', 'SEMANA_PROG', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBS'
+      'PASTA_STH', 'DN_ORIGINAL', 'DN_POLEGADA', 'ESPESSURA_MM', 'TIPO_REVESTIMENTO', 'ESPEC_COMPLEMENTO',
+      'COMP_M', 'ISOLAMENTO_M', 'ISOLAMENTO_PCT', 'FAB_FUNILARIA_M', 'FAB_FUNILARIA_PCT',
+      'MONT_FUNILARIA_M', 'MONT_FUNILARIA_PCT', 'COMP_EQUIV_EXEC_M',
+      'AREA_PREVISTA_M2', 'AVANCO_PCT', 'AREA_EXECUTADA_M2', 'SALDO_M2',
+      'SEMANA_PROG', 'EQUIPE', 'ATUALIZADO_POR', 'DATA_HORA', 'OBS'
     ];
     const rows = items.map((it) => {
+      const dnInfo = parseDNDetails(it.dn, it.tag);
       const exec = ((it.areaM2 * it.pct) / 100).toFixed(2);
       const saldo = (it.areaM2 - (it.areaM2 * it.pct) / 100).toFixed(2);
+      const compTot = Number(it.comp) || 0;
+      const compExec = ((compTot * it.pct) / 100).toFixed(2);
+      const isolM = it.isolM !== undefined ? Number(it.isolM) : (compTot * it.pct) / 100;
+      const fabM = it.fabM !== undefined ? Number(it.fabM) : (compTot * it.pct) / 100;
+      const montM = it.montM !== undefined ? Number(it.montM) : (compTot * it.pct) / 100;
+      const isolPct = it.isolPct !== undefined ? Number(it.isolPct) : it.pct;
+      const fabPct = it.fabPct !== undefined ? Number(it.fabPct) : it.pct;
+      const montPct = it.montPct !== undefined ? Number(it.montPct) : it.pct;
+
       return [
         it.id, it.tipoItem, `"${it.tag}"`, `"${it.iso}"`, `"${it.area}"`,
-        `"${it.marco}"`, `"${it.pasta}"`, `"${it.dn}"`, it.comp,
+        `"${it.marco}"`, `"${it.pasta}"`, `"${dnInfo.dnOriginal}"`, `"${dnInfo.dnPolegada}"`,
+        `"${dnInfo.espessuraMm}"`, `"${dnInfo.revestimento}"`, `"${dnInfo.especComplemento}"`,
+        compTot.toFixed(2), isolM.toFixed(2), isolPct.toFixed(1), fabM.toFixed(2), fabPct.toFixed(1),
+        montM.toFixed(2), montPct.toFixed(1), compExec,
         it.areaM2.toFixed(2), it.pct, exec, saldo, it.semProg,
         `"${it.team}"`, `"${it.updatedBy}"`, `"${it.updatedAt}"`, `"${it.obs}"`
       ].join(';');
@@ -825,7 +1201,7 @@ export default function App() {
           </div>
 
           <p className="text-xs text-slate-300 mb-5 leading-relaxed">
-            Controle de Isolamento Térmico Industrial (<strong>1.559 linhas</strong> + <strong>27 equipamentos</strong> = <strong>10.974,25 m²</strong>). Selecione seu perfil de acesso para iniciar:
+            Controle de Isolamento Térmico Industrial (<strong>{items.length.toLocaleString('pt-BR')} itens</strong> = <strong>{kpis.totalM2.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} m²</strong>). Selecione seu perfil de acesso para iniciar:
           </p>
 
           <form onSubmit={handleLogin} className="space-y-4">
@@ -1020,9 +1396,9 @@ export default function App() {
                   onChange={(e) => setFilterType(e.target.value)}
                   className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700"
                 >
-                  <option value="TODOS">Tipo: Tubulação + Equip. (1.586)</option>
-                  <option value="TUB">Somente Tubulação (1.559)</option>
-                  <option value="EQP">Somente Equipamentos (27)</option>
+                  <option value="TODOS">Tipo: Tubulação + Equip. ({items.length})</option>
+                  <option value="TUB">Somente Tubulação ({kpis.tubCount})</option>
+                  <option value="EQP">Somente Equipamentos ({kpis.eqpCount})</option>
                 </select>
 
                 <select
@@ -1050,6 +1426,12 @@ export default function App() {
               {filteredItems.slice(0, visibleLimit).map((item) => {
                 const isDone = item.pct >= 100;
                 const isProgWeek = String(item.semProg) === String(activeWeek);
+                const compM = Number(item.comp) || 0;
+                const execM = (compM * item.pct) / 100;
+                const isolM = item.isolM !== undefined ? Number(item.isolM) : execM;
+                const fabM = item.fabM !== undefined ? Number(item.fabM) : execM;
+                const montM = item.montM !== undefined ? Number(item.montM) : execM;
+
                 return (
                   <div
                     key={item.id}
@@ -1097,12 +1479,32 @@ export default function App() {
                         >
                           {item.pct}%
                         </span>
-                        <div className="text-[11px] font-bold text-slate-600 mt-1">{item.areaM2.toFixed(2)} m²</div>
+                        <div className="text-[11px] font-bold text-slate-700 mt-1">{item.areaM2.toFixed(2)} m²</div>
+                        {compM > 0 && (
+                          <div className="text-[10px] font-semibold text-slate-500">
+                            {execM.toFixed(1)} / {compM.toFixed(1)} m
+                          </div>
+                        )}
                       </div>
                     </div>
 
+                    {/* 3-Stage Mini Indicators when started */}
+                    {compM > 0 && item.pct > 0 && (
+                      <div className="grid grid-cols-3 gap-1.5 mt-2 text-[10px] font-semibold">
+                        <div className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-slate-700 truncate">
+                          Isol: <strong>{isolM.toFixed(1)}m</strong>
+                        </div>
+                        <div className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-slate-700 truncate">
+                          Fab: <strong>{fabM.toFixed(1)}m</strong>
+                        </div>
+                        <div className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-slate-700 truncate">
+                          Mont: <strong>{montM.toFixed(1)}m</strong>
+                        </div>
+                      </div>
+                    )}
+
                     {/* Progress bar */}
-                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2.5">
+                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2">
                       <div
                         className={`h-full transition-all ${isDone ? 'bg-emerald-500' : 'bg-amber-500'}`}
                         style={{ width: `${item.pct}%` }}
@@ -1174,7 +1576,7 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="font-extrabold text-base text-slate-900">Programação Semanal</h2>
-                    <p className="text-xs text-slate-500">Acompanhe exclusivamente as linhas programadas da semana ou adicione novas.</p>
+                    <p className="text-xs text-slate-500">Acompanhe as linhas programadas da semana, veja o resumo por frente ou adicione novas.</p>
                   </div>
                   <div className="flex items-center gap-2">
                     <label className="text-xs font-bold text-slate-600">Semana:</label>
@@ -1195,41 +1597,54 @@ export default function App() {
                   <div>
                     <span className="text-[11px] text-slate-500 block">Programado Sem-{activeWeek}</span>
                     <span className="text-sm font-black text-slate-900">{kpis.weekProgM2.toFixed(1)} m²</span>
-                    <span className="text-[10px] text-slate-400 block">{kpis.weekCount} itens</span>
+                    <span className="text-[10px] text-slate-400 block">{kpis.weekCount} itens • {weeklySummary.totalCompM.toFixed(0)} m</span>
                   </div>
                   <div>
                     <span className="text-[11px] text-slate-500 block">Realizado na Semana</span>
                     <span className="text-sm font-black text-emerald-700">{kpis.weekExecM2.toFixed(1)} m²</span>
+                    <span className="text-[10px] text-slate-400 block">{weeklySummary.execCompM.toFixed(0)} m lineares</span>
                   </div>
                   <div>
                     <span className="text-[11px] text-slate-500 block">Aderência Semanal</span>
                     <span className="text-sm font-black text-amber-600">{kpis.weekAdherence.toFixed(1)}%</span>
+                    <span className="text-[10px] text-slate-400 block">{weeklySummary.doneItems} concluídos</span>
                   </div>
                 </div>
 
-                {/* Sub-tabs: Somente Programadas vs Adicionar Linhas */}
-                <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                {/* Sub-tabs */}
+                <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
                   <button
                     type="button"
                     onClick={() => setSchedSubView('PROGRAMADAS')}
-                    className={`py-2.5 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+                    className={`py-2.5 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition flex items-center justify-center gap-1 ${
                       schedSubView === 'PROGRAMADAS'
                         ? 'bg-slate-900 text-amber-400 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    <Calendar className="w-3.5 h-3.5" /> Programadas Sem-{activeWeek} ({kpis.weekCount})
+                    <Calendar className="w-3.5 h-3.5 shrink-0" /> Linhas ({kpis.weekCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSchedSubView('RESUMO')}
+                    className={`py-2.5 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition flex items-center justify-center gap-1 ${
+                      schedSubView === 'RESUMO'
+                        ? 'bg-slate-900 text-amber-400 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <BarChart3 className="w-3.5 h-3.5 shrink-0" /> Resumo Sem.
                   </button>
                   <button
                     type="button"
                     onClick={() => setSchedSubView('ADICIONAR')}
-                    className={`py-2.5 px-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+                    className={`py-2.5 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition flex items-center justify-center gap-1 ${
                       schedSubView === 'ADICIONAR'
                         ? 'bg-slate-900 text-amber-400 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    <Plus className="w-3.5 h-3.5" /> Incluir Linhas Manualmente
+                    <Plus className="w-3.5 h-3.5 shrink-0" /> + Incluir
                   </button>
                 </div>
 
@@ -1261,28 +1676,30 @@ export default function App() {
                 </div>
 
                 {/* Search & Area Filter */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    placeholder={
-                      schedSubView === 'PROGRAMADAS'
-                        ? `Filtrar dentro das ${kpis.weekCount} programadas da Sem-${activeWeek}...`
-                        : `Buscar na base para incluir na Sem-${activeWeek}...`
-                    }
-                    value={schedSearch}
-                    onChange={(e) => setSchedSearch(e.target.value)}
-                    className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"
-                  />
-                  <select
-                    value={schedArea}
-                    onChange={(e) => setSchedArea(e.target.value)}
-                    className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold"
-                  >
-                    {uniqueAreas.map((a) => (
-                      <option key={a} value={a}>{a === 'TODAS' ? 'Filtrar Área: Todas' : a}</option>
-                    ))}
-                  </select>
-                </div>
+                {schedSubView !== 'RESUMO' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      placeholder={
+                        schedSubView === 'PROGRAMADAS'
+                          ? `Filtrar dentro das ${kpis.weekCount} programadas da Sem-${activeWeek}...`
+                          : `Buscar na base para incluir na Sem-${activeWeek}...`
+                      }
+                      value={schedSearch}
+                      onChange={(e) => setSchedSearch(e.target.value)}
+                      className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"
+                    />
+                    <select
+                      value={schedArea}
+                      onChange={(e) => setSchedArea(e.target.value)}
+                      className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold"
+                    >
+                      {uniqueAreas.map((a) => (
+                        <option key={a} value={a}>{a === 'TODAS' ? 'Filtrar Área: Todas' : a}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               {/* SUB-ABA A: SOMENTE LINHAS PROGRAMADAS DA SEMANA */}
@@ -1299,12 +1716,13 @@ export default function App() {
                         Nenhuma linha programada na Sem-{activeWeek} ainda.
                       </p>
                       <p className="text-xs text-slate-500">
-                        Use o botão <strong>"Colar Programação do Excel (Lote)"</strong> acima ou clique em <strong>"Incluir Linhas Manualmente"</strong>.
+                        Use o botão <strong>"Colar Programação do Excel (Lote)"</strong> acima ou clique em <strong>"+ Incluir"</strong>.
                       </p>
                     </div>
                   ) : (
                     scheduledList.map((it) => {
                       const isDone = it.pct >= 100;
+                      const compM = Number(it.comp) || 0;
                       return (
                         <div
                           key={it.id}
@@ -1331,7 +1749,8 @@ export default function App() {
                             </div>
                             <h4 className="font-extrabold text-xs sm:text-sm text-slate-900 break-all">{it.tag}</h4>
                             <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                              {it.area} • <strong>{it.areaM2.toFixed(2)} m²</strong> • ISO: {it.iso}
+                              {it.area} • <strong>{it.areaM2.toFixed(2)} m²</strong>
+                              {compM > 0 ? ` • ${compM.toFixed(1)} m` : ''} • ISO: {it.iso}
                             </p>
                             <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-2">
                               <div
@@ -1372,7 +1791,80 @@ export default function App() {
                 </div>
               )}
 
-              {/* SUB-ABA B: INCLUIR LINHAS MANUALMENTE DA BASE */}
+              {/* SUB-ABA B: RESUMO CONSOLIDADO DA SEMANA */}
+              {schedSubView === 'RESUMO' && (
+                <div className="space-y-3">
+                  <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-extrabold text-sm text-slate-900">Consolidado por Encarregado / Frente (Sem-{activeWeek})</h3>
+                        <p className="text-[11px] text-slate-500">Distribuição de carga e acompanhamento semanal por equipe.</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCopyWeeklyWhatsApp}
+                        className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-3 py-2 rounded-xl flex items-center gap-1.5 shrink-0"
+                      >
+                        <Copy className="w-3.5 h-3.5" /> Copiar p/ WhatsApp
+                      </button>
+                    </div>
+
+                    {weeklySummary.byTeam.length === 0 ? (
+                      <p className="text-xs text-slate-400 py-4 text-center">Nenhuma linha programada nesta semana ainda.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {weeklySummary.byTeam.map((t) => {
+                          const pctTeam = t.progM2 > 0 ? (t.execM2 / t.progM2) * 100 : 0;
+                          return (
+                            <div key={t.name} className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="font-extrabold text-slate-900">{t.name}</span>
+                                <span className="font-black text-amber-700">{pctTeam.toFixed(1)}%</span>
+                              </div>
+                              <div className="flex items-center justify-between text-[11px] text-slate-600">
+                                <span>{t.count} itens ({t.done} concluídos)</span>
+                                <span>
+                                  <strong>{t.execM2.toFixed(1)}</strong> / {t.progM2.toFixed(1)} m²
+                                  {t.compM > 0 ? ` (${t.compM.toFixed(0)} m)` : ''}
+                                </span>
+                              </div>
+                              <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                                <div className="h-full bg-emerald-600 rounded-full" style={{ width: `${Math.min(100, pctTeam)}%` }} />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2.5">
+                    <h3 className="font-extrabold text-sm text-slate-900">Consolidado por Área / Sistema (Sem-{activeWeek})</h3>
+                    {weeklySummary.byArea.length === 0 ? (
+                      <p className="text-xs text-slate-400 py-3 text-center">Sem dados para exibir.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {weeklySummary.byArea.map((a) => {
+                          const pctArea = a.progM2 > 0 ? (a.execM2 / a.progM2) * 100 : 0;
+                          return (
+                            <div key={a.name} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
+                              <div className="min-w-0">
+                                <span className="font-bold text-slate-800 block truncate">{a.name}</span>
+                                <span className="text-[11px] text-slate-500">{a.count} itens • {a.execM2.toFixed(1)} / {a.progM2.toFixed(1)} m²</span>
+                              </div>
+                              <span className="font-black text-slate-900 bg-white border border-slate-200 px-2.5 py-1 rounded-lg shrink-0">
+                                {pctArea.toFixed(0)}%
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* SUB-ABA C: INCLUIR LINHAS MANUALMENTE DA BASE */}
               {schedSubView === 'ADICIONAR' && (
                 <div className="space-y-2">
                   <div className="px-1 text-xs text-slate-500 font-semibold">
@@ -1441,7 +1933,7 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="font-extrabold text-sm text-slate-900">Exportação de Relatórios (Excel / CSV)</h3>
-                  <p className="text-xs text-slate-500">Extraia somente os avanços do dia (RDO), o fechamento da semana ou a base completa.</p>
+                  <p className="text-xs text-slate-500">Inclui colunas das 3 etapas em metro linear e DN desmembrado (Polegada, Espessura, Revestimento).</p>
                 </div>
                 <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
                   <label className="text-[11px] font-bold text-slate-600">Data do Dia:</label>
@@ -1582,7 +2074,7 @@ export default function App() {
               <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">Instalação no Celular (Android & iOS)</span>
               <h2 className="text-base font-extrabold">Como usar como Aplicativo em Campo</h2>
               <p className="text-xs text-slate-300 leading-relaxed">
-                Abra o link enviado no WhatsApp enquanto estiver na área com Wi-Fi/4G do canteiro para carregar todas as <strong>1.586 linhas e equipamentos</strong>. Depois, adicione à tela inicial:
+                Abra o link enviado no WhatsApp enquanto estiver na área com Wi-Fi/4G do canteiro para carregar todas as <strong>{items.length.toLocaleString('pt-BR')} linhas e equipamentos</strong>. Depois, adicione à tela inicial:
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
                 <div className="bg-slate-800 p-3 rounded-xl border border-slate-700 text-xs space-y-1">
@@ -1638,271 +2130,146 @@ export default function App() {
         )}
       </main>
 
-      {/* ==================== FIELD UPDATE MODAL ==================== */}
+      {/* ==================== FIELD UPDATE MODAL (3 STAGES IN LINEAR METERS) ==================== */}
       {selectedItem && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4">
-          <div className="bg-white w-full max-w-md rounded-2xl p-5 shadow-2xl border border-slate-200 space-y-4">
-            <div>
-              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-800">
-                {selectedItem.tipoItem === 'EQP' ? 'Equipamento Mecânico' : `Tubulação • Ø ${selectedItem.dn}`}
-              </span>
-              <h3 className="font-black text-base text-slate-900 mt-1 break-all">{selectedItem.tag}</h3>
-              <p className="text-xs text-slate-500">{selectedItem.area} • Área Total: <strong>{selectedItem.areaM2.toFixed(2)} m²</strong></p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">Percentual Executado (%)</label>
-              <div className="grid grid-cols-6 gap-1.5 mb-2.5">
-                {[25, 30, 33, 50, 80, 100].map((val) => (
-                  <button
-                    type="button"
-                    key={val}
-                    onClick={() => setPctInput(val)}
-                    className={`py-2 rounded-xl text-xs font-extrabold border transition ${
-                      Number(pctInput) === val
-                        ? 'bg-amber-500 border-amber-600 text-slate-950'
-                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {val}%
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={pctInput}
-                  onChange={(e) => setPctInput(e.target.value)}
-                  className="w-24 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-base font-black text-center"
-                />
-                <div className="text-xs text-slate-600">
-                  Equivale a <strong>{((selectedItem.areaM2 * (Number(pctInput) || 0)) / 100).toFixed(2)} m²</strong> executados
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Encarregado / Dupla Executora</label>
-              <input
-                type="text"
-                value={teamInput}
-                onChange={(e) => setTeamInput(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Observação de Campo (Opcional)</label>
-              <input
-                type="text"
-                placeholder="Ex.: Lã aplicada, falta capeamento de alumínio..."
-                value={obsInput}
-                onChange={(e) => setObsInput(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"
-              />
-            </div>
-
-            <div className="flex gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setSelectedItem(null)}
-                className="flex-1 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmFieldUpdate}
-                className="flex-2 w-2/3 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow-lg flex items-center justify-center gap-1.5"
-              >
-                <CheckCircle2 className="w-4 h-4" /> Confirmar Avanço
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================== REWORK MODAL ==================== */}
-      {reworkItem && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4">
-          <div className="bg-white w-full max-w-md rounded-2xl p-5 shadow-2xl border border-red-200 space-y-4">
-            <div>
-              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-red-100 text-red-700">
-                Reabertura por Retrabalho
-              </span>
-              <h3 className="font-black text-base text-slate-900 mt-1 break-all">{reworkItem.tag}</h3>
-              <p className="text-xs text-slate-500">Avanço anterior: <strong>{reworkItem.pct}%</strong></p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Novo Percentual Válido (%)</label>
-              <input
-                type="number"
-                min="0"
-                max="99"
-                value={reworkPct}
-                onChange={(e) => setReworkPct(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-black"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Motivo Técnico Obrigatório</label>
-              <input
-                type="text"
-                placeholder="Ex.: Remoção para reteste hidrostático STH / ajuste chapa..."
-                value={reworkReason}
-                onChange={(e) => setReworkReason(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs"
-              />
-            </div>
-
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setReworkItem(null)}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmRework}
-                className="flex-1 py-2.5 rounded-xl bg-red-600 text-white font-extrabold text-xs"
-              >
-                Confirmar Retrabalho
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================== BATCH EXCEL PASTE MODAL ==================== */}
-      {showBatchProgModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 overflow-y-auto">
-          <div className="bg-white w-full max-w-lg rounded-2xl p-4 sm:p-5 shadow-2xl border border-slate-200 space-y-3.5 my-auto">
-            <div>
-              <div className="flex items-center justify-between">
+          <div className="bg-white w-full max-w-md rounded-2xl p-4 sm:p-5 shadow-2xl border border-slate-200 space-y-3 my-auto">
+            {/* Header */}
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
                 <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-800">
-                  Importação Rápida • Semana {activeWeek}
+                  {selectedItem.tipoItem === 'EQP' ? 'Equipamento Mecânico' : `Tubulação • Ø ${selectedItem.dn}`}
                 </span>
-                <span className="text-xs font-bold text-slate-500">Excel → Ctrl+C / Ctrl+V</span>
+                <h3 className="font-black text-sm sm:text-base text-slate-900 mt-1 break-all">{selectedItem.tag}</h3>
+                <p className="text-[11px] text-slate-500">
+                  {selectedItem.area} • Área: <strong>{selectedItem.areaM2.toFixed(2)} m²</strong>
+                  {modalCalc.hasLinear ? ` • Comp. Total: ${modalCalc.totalComp.toFixed(2)} m` : ''}
+                </p>
               </div>
-              <h3 className="font-black text-base text-slate-900 mt-1">Colar Lista de TAGs do Excel</h3>
-              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                Selecione a coluna de <strong>TAGs</strong> no seu Excel (ou 2 colunas: <strong>TAG + Encarregado/Equipe</strong>), copie (<strong>Ctrl+C</strong>) e cole abaixo:
-              </p>
+
+              {modalCalc.hasLinear && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const maxStr = modalCalc.totalComp.toFixed(2);
+                    setIsolMetersInput(maxStr);
+                    setFabMetersInput(maxStr);
+                    setMontMetersInput(maxStr);
+                  }}
+                  className="bg-emerald-100 hover:bg-emerald-200 text-emerald-800 font-extrabold text-[10px] px-2.5 py-1.5 rounded-lg shrink-0 transition"
+                >
+                  Concluir 100%
+                </button>
+              )}
             </div>
 
-            <textarea
-              rows={6}
-              placeholder={"Cole aqui as linhas copiadas do Excel...\nExemplo:\n20LAB20BR002\tEncarregado 01\n20LAB20BR003\tEncarregado 01\n20LCA10BR001"}
-              value={batchPasteText}
-              onChange={(e) => setBatchPasteText(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-xs font-mono text-slate-800 focus:outline-none focus:border-amber-500"
-            />
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                Atribuir Frente / Encarregado padrão para este lote (Opcional)
-              </label>
-              <input
-                type="text"
-                list="foremen-suggestions"
-                placeholder="Deixe em branco para manter ou usar a 2ª coluna do Excel"
-                value={batchDefaultTeam}
-                onChange={(e) => setBatchDefaultTeam(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold"
-              />
-              <datalist id="foremen-suggestions">
-                {foremenList.map((f) => (
-                  <option key={f} value={f} />
-                ))}
-              </datalist>
-            </div>
-
-            {/* Live Validation Summary */}
-            {batchPasteText.trim().length > 0 && (
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-extrabold text-emerald-700">
-                    ✅ {batchParsedPreview.matched.length} linha(s)/equip. reconhecida(s)
+            {/* 3 STAGES BLOCKS */}
+            <div className="space-y-2">
+              {/* STAGE 1: MONTAGEM ISOLAMENTO */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    1. Montagem Isolamento (Lã, Isotubo, Painel)
                   </span>
-                  <span className="font-black text-slate-900">
-                    +{batchParsedPreview.totalAreaM2.toFixed(2)} m²
+                  <span className="text-[10px] font-bold bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">
+                    Peso 50%
                   </span>
                 </div>
 
-                {batchParsedPreview.notFound.length > 0 && (
-                  <div className="bg-amber-50 border border-amber-200 rounded-lg p-2 text-[11px] text-amber-900">
-                    <span className="font-bold block">
-                      ⚠️ {batchParsedPreview.notFound.length} código(s) não encontrado(s) na base:
+                {modalCalc.hasLinear ? (
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        max={modalCalc.totalComp}
+                        value={isolMetersInput}
+                        onChange={(e) => setIsolMetersInput(e.target.value)}
+                        className="w-full bg-white border border-slate-300 rounded-lg pl-3 pr-8 py-1.5 text-sm font-black text-slate-900 focus:outline-none focus:border-amber-500"
+                      />
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">m</span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+                      de {modalCalc.totalComp.toFixed(1)}m
                     </span>
-                    <span className="text-[10px] font-mono break-all">
-                      {batchParsedPreview.notFound.slice(0, 10).join(', ')}
-                      {batchParsedPreview.notFound.length > 10 ? '...' : ''}
+                    <span className="w-12 text-right text-xs font-black text-amber-700 shrink-0">
+                      {modalCalc.isolPct.toFixed(0)}%
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsolMetersInput(modalCalc.totalComp.toFixed(2))}
+                      className="text-[10px] font-extrabold bg-slate-900 text-amber-400 px-2 py-1.5 rounded-lg shrink-0"
+                    >
+                      100%
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    {[0, 50, 100].map((v) => (
+                      <button
+                        type="button"
+                        key={v}
+                        onClick={() => setIsolPctInput(v)}
+                        className={`flex-1 py-1.5 rounded-lg text-xs font-extrabold border ${
+                          Number(isolPctInput) === v ? 'bg-amber-500 border-amber-600 text-slate-950' : 'bg-white border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {v}%
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={isolPctInput}
+                      onChange={(e) => setIsolPctInput(e.target.value)}
+                      className="w-16 bg-white border border-slate-300 rounded-lg py-1.5 text-xs font-black text-center"
+                    />
                   </div>
                 )}
               </div>
-            )}
 
-            <div className="flex gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowBatchProgModal(false);
-                  setBatchPasteText('');
-                  setBatchDefaultTeam('');
-                }}
-                className="flex-1 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={batchParsedPreview.matched.length === 0}
-                onClick={handleConfirmBatchSchedule}
-                className="w-2/3 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs shadow-lg flex items-center justify-center gap-1.5"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                Programar {batchParsedPreview.matched.length} Itens na Sem-{activeWeek}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+              {/* STAGE 2: FABRICAÇÃO FUNILARIA NA OFICINA */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                    <Wrench className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    2. Fabricação Funilaria (Oficina)
+                  </span>
+                  <span className="text-[10px] font-bold bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">
+                    Peso 20%
+                  </span>
+                </div>
 
-      {/* ==================== BOTTOM NAVIGATION BAR ==================== */}
-      <nav className="fixed bottom-0 inset-x-0 bg-slate-900 text-slate-400 border-t border-slate-800 z-30">
-        <div className="max-w-5xl mx-auto grid grid-cols-5">
-          {[
-            { id: 'campo', label: 'Campo', icon: HardHat },
-            { id: 'prog', label: 'Prog. Sem.', icon: Calendar },
-            { id: 'painel', label: 'Painel / PCP', icon: ClipboardList },
-            { id: 'retrabalho', label: 'Retrabalho', icon: RotateCcw },
-            { id: 'app', label: 'Instalar App', icon: Smartphone },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`py-2.5 flex flex-col items-center justify-center gap-1 transition ${
-                  active ? 'text-amber-400 bg-slate-800/70' : 'hover:text-slate-200'
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-                <span className="text-[10px] font-bold">{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
-    </div>
-  );
-}
+                {modalCalc.hasLinear ? (
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        max={modalCalc.totalComp}
+                        value={fabMetersInput}
+                        onChange={(e) => setFabMetersInput(e.target.value)}
+                        className="w-full bg-white border border-slate-300 rounded-lg pl-3 pr-8 py-1.5 text-sm font-black text-slate-900 focus:outline-none focus:border-amber-500"
+                      />
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">m</span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+                      de {modalCalc.totalComp.toFixed(1)}m
+                    </span>
+                    <span className="w-12 text-right text-xs font-black text-blue-700 shrink-0">
+                      {modalCalc.fabPct.toFixed(0)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFabMetersInput(modalCalc.totalComp.toFixed(2))}
+                      className="text-[10px] font-extrabold bg-slate-900 text-amber-400 px-2 py-1.5 rounded-lg shrink-0"
+                    >
+                      100%
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap
