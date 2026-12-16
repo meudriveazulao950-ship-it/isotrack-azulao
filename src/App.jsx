@@ -246,10 +246,10 @@ export default function App() {
     localStorage.setItem('isotrack_logs_v3', JSON.stringify(auditLogs));
   }, [auditLogs]);
 
-  // Sincronização Firebase Firestore em tempo real
+  // Sincronização Firebase Firestore em tempo real (Itens + Histórico Multi-Dia)
   useEffect(() => {
     if (!db) return;
-    return onSnapshot(collection(db, 'isotrack_ute_azulao_items'), (snap) => {
+    const unsubItems = onSnapshot(collection(db, 'isotrack_ute_azulao_items'), (snap) => {
       if (snap.empty) return;
       const cloudUpdates = {};
       snap.forEach((d) => { cloudUpdates[d.id] = d.data(); });
@@ -286,6 +286,28 @@ export default function App() {
         return merged;
       });
     });
+
+    const unsubLogs = onSnapshot(collection(db, 'isotrack_ute_azulao_historico'), (snap) => {
+      if (snap.empty) return;
+      const cloudLogs = [];
+      snap.forEach((d) => cloudLogs.push(d.data()));
+      cloudLogs.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      setAuditLogs((prev) => {
+        const unsynced = prev.filter((l) => !l.synced);
+        const merged = [...unsynced, ...cloudLogs];
+        const seen = new Set();
+        return merged.filter((x) => {
+          if (!x?.id || seen.has(x.id)) return false;
+          seen.add(x.id);
+          return true;
+        }).slice(0, 500);
+      });
+    });
+
+    return () => {
+      unsubItems();
+      unsubLogs();
+    };
   }, []);
 
   // Flush da fila offline
@@ -297,7 +319,16 @@ export default function App() {
       if (db) {
         try {
           const batch = writeBatch(db);
-          copy.forEach((e) => batch.set(doc(db, 'isotrack_ute_azulao_items', e.itemId), e.payload, { merge: true }));
+          copy.forEach((e) => {
+            batch.set(doc(db, 'isotrack_ute_azulao_items', e.itemId), e.payload, { merge: true });
+            if (e.logEntry) {
+              batch.set(doc(db, 'isotrack_ute_azulao_historico', e.logId), {
+                ...e.logEntry,
+                synced: true,
+                cloudTime: nowCloud,
+              }, { merge: true });
+            }
+          });
           await batch.commit();
         } catch {
           return;
@@ -598,7 +629,8 @@ export default function App() {
     const clampedPct = modalCalc.weightedPct;
     const fieldTime = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const dateStr = new Date().toLocaleDateString('pt-BR');
-    const logId = `LOG-${Date.now()}`;
+    const nowTs = Date.now();
+    const logId = `LOG-${nowTs}-${Math.random().toString(36).slice(2, 6)}`;
 
     const prevIsolM = Number(selectedItem.isolM) || 0;
     const prevMontM = Number(selectedItem.montM) || 0;
@@ -623,46 +655,49 @@ export default function App() {
 
     setItems((prev) => prev.map((it) => (it.id === selectedItem.id ? { ...it, ...payload } : it)));
 
-    setAuditLogs((prev) => [
-      {
-        id: logId,
-        itemId: selectedItem.id,
-        tipoItem: selectedItem.tipoItem,
-        tag: selectedItem.tag,
-        area: selectedItem.area,
-        dayNum,
-        oldPct: selectedItem.pct,
-        newPct: clampedPct,
-        isolDeltaM,
-        montDeltaM,
-        isolTotalM: payload.isolM,
-        montTotalM: payload.montM,
-        isolPct: payload.isolPct,
-        montPct: payload.montPct,
-        totalBaseM: modalCalc.baseLen,
-        areaM2: selectedItem.areaM2,
-        execM2: Number(modalCalc.execM2.toFixed(2)),
-        user: user.name,
-        role: user.roleLabel,
-        team: payload.team,
-        obs: cleanObs || 'Apontamento diário de campo',
-        fieldTime: `${dateStr} ${fieldTime}`,
-        cloudTime: effectiveOnline ? fieldTime : 'Aguardando sinal...',
-        synced: effectiveOnline,
-        type: 'AVANCO',
-      },
-      ...prev.slice(0, 499),
-    ]);
+    const newLog = {
+      id: logId,
+      timestamp: nowTs,
+      itemId: selectedItem.id,
+      tipoItem: selectedItem.tipoItem,
+      tag: selectedItem.tag,
+      area: selectedItem.area,
+      dayNum,
+      oldPct: selectedItem.pct,
+      newPct: clampedPct,
+      isolDeltaM,
+      montDeltaM,
+      isolTotalM: payload.isolM,
+      montTotalM: payload.montM,
+      isolPct: payload.isolPct,
+      montPct: payload.montPct,
+      totalBaseM: modalCalc.baseLen,
+      areaM2: selectedItem.areaM2,
+      execM2: Number(modalCalc.execM2.toFixed(2)),
+      user: user.name,
+      role: user.roleLabel,
+      team: payload.team,
+      obs: cleanObs || 'Apontamento diário de campo',
+      fieldTime: `${dateStr} ${fieldTime}`,
+      cloudTime: effectiveOnline ? fieldTime : 'Aguardando sinal...',
+      synced: effectiveOnline,
+      type: 'AVANCO',
+    };
+
+    setAuditLogs((prev) => [newLog, ...prev.slice(0, 499)]);
 
     if (effectiveOnline && db) {
       try {
-        await setDoc(doc(db, 'isotrack_ute_azulao_items', selectedItem.id), payload, { merge: true });
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'isotrack_ute_azulao_items', selectedItem.id), payload, { merge: true });
+        batch.set(doc(db, 'isotrack_ute_azulao_historico', logId), newLog);
+        await batch.commit();
       } catch {
-        setPendingQueue((prev) => [...prev, { logId, itemId: selectedItem.id, payload }]);
+        setPendingQueue((prev) => [...prev, { logId, itemId: selectedItem.id, payload, logEntry: newLog }]);
       }
       showToast(`Avanço de ${clampedPct}% registrado (Dia ${dayNum} neste item)!`);
     } else if (!effectiveOnline) {
-      setPendingQueue((prev) => [...prev, { logId, itemId: selectedItem.id, payload }]);
+      setPendingQueue((prev) => [...prev, { logId, itemId: selectedItem.id, payload, logEntry: newLog }]);
       showToast(`Salvo offline (${clampedPct}% • Dia ${dayNum}).`);
     } else {
       showToast(`Avanço de ${clampedPct}% registrado (Dia ${dayNum} neste item)!`);
@@ -678,7 +713,8 @@ export default function App() {
     const clampedPct = Math.min(99, Math.max(0, Number(reworkPct) || 0));
     const fieldTime = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const dateStr = new Date().toLocaleDateString('pt-BR');
-    const logId = `RWK-${Date.now()}`;
+    const nowTs = Date.now();
+    const logId = `RWK-${nowTs}-${Math.random().toString(36).slice(2, 6)}`;
     const baseLen = Number(reworkItem.comp) > 0 ? Number(reworkItem.comp) : Number(reworkItem.areaM2) || 0;
     const adjM = baseLen > 0 ? Number(((baseLen * clampedPct) / 100).toFixed(2)) : 0;
 
@@ -694,45 +730,48 @@ export default function App() {
     };
 
     setItems((prev) => prev.map((it) => (it.id === reworkItem.id ? { ...it, ...payload } : it)));
-    setAuditLogs((prev) => [
-      {
-        id: logId,
-        itemId: reworkItem.id,
-        tipoItem: reworkItem.tipoItem,
-        tag: reworkItem.tag,
-        area: reworkItem.area,
-        dayNum: 0,
-        oldPct: reworkItem.pct,
-        newPct: clampedPct,
-        isolDeltaM: 0,
-        montDeltaM: 0,
-        isolTotalM: adjM,
-        montTotalM: adjM,
-        isolPct: clampedPct,
-        montPct: clampedPct,
-        totalBaseM: baseLen,
-        areaM2: reworkItem.areaM2,
-        execM2: Number(((reworkItem.areaM2 * clampedPct) / 100).toFixed(2)),
-        user: user.name,
-        role: user.roleLabel,
-        team: reworkItem.team || user.name,
-        obs: `[RETRABALHO] ${reworkReason.trim()}`,
-        fieldTime: `${dateStr} ${fieldTime}`,
-        cloudTime: effectiveOnline ? fieldTime : 'Aguardando sinal...',
-        synced: effectiveOnline,
-        type: 'RETRABALHO',
-      },
-      ...prev.slice(0, 499),
-    ]);
+    const newLog = {
+      id: logId,
+      timestamp: nowTs,
+      itemId: reworkItem.id,
+      tipoItem: reworkItem.tipoItem,
+      tag: reworkItem.tag,
+      area: reworkItem.area,
+      dayNum: 0,
+      oldPct: reworkItem.pct,
+      newPct: clampedPct,
+      isolDeltaM: 0,
+      montDeltaM: 0,
+      isolTotalM: adjM,
+      montTotalM: adjM,
+      isolPct: clampedPct,
+      montPct: clampedPct,
+      totalBaseM: baseLen,
+      areaM2: reworkItem.areaM2,
+      execM2: Number(((reworkItem.areaM2 * clampedPct) / 100).toFixed(2)),
+      user: user.name,
+      role: user.roleLabel,
+      team: reworkItem.team || user.name,
+      obs: `[RETRABALHO] ${reworkReason.trim()}`,
+      fieldTime: `${dateStr} ${fieldTime}`,
+      cloudTime: effectiveOnline ? fieldTime : 'Aguardando sinal...',
+      synced: effectiveOnline,
+      type: 'RETRABALHO',
+    };
+
+    setAuditLogs((prev) => [newLog, ...prev.slice(0, 499)]);
 
     if (effectiveOnline && db) {
       try {
-        await setDoc(doc(db, 'isotrack_ute_azulao_items', reworkItem.id), payload, { merge: true });
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'isotrack_ute_azulao_items', reworkItem.id), payload, { merge: true });
+        batch.set(doc(db, 'isotrack_ute_azulao_historico', logId), newLog);
+        await batch.commit();
       } catch {
-        setPendingQueue((prev) => [...prev, { logId, itemId: reworkItem.id, payload }]);
+        setPendingQueue((prev) => [...prev, { logId, itemId: reworkItem.id, payload, logEntry: newLog }]);
       }
     } else if (!effectiveOnline) {
-      setPendingQueue((prev) => [...prev, { logId, itemId: reworkItem.id, payload }]);
+      setPendingQueue((prev) => [...prev, { logId, itemId: reworkItem.id, payload, logEntry: newLog }]);
     }
     showToast(`Item reaberto para ${clampedPct}%.`);
     setReworkItem(null);
