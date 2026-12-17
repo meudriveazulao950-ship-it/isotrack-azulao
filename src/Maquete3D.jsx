@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from "react";
 const MODEL_URN =
   "dXJuOmFkc2sub2JqZWN0czpvcy5vYmplY3Q6dXRlX2F6dWxhb18zZF9idGlqcTNodC8zRF9TVEhfX19wYXN0YXNfTWFycXVpbmhvc18yMDI2Lm53ZA";
 
-export default function Maquete3D() {
+export default function Maquete3D({ linhas = [] }) {
   const viewerContainerRef = useRef(null);
   const viewerRef = useRef(null);
   const [status, setStatus] = useState("Carregando visualizador 3D...");
   const [buscaTag, setBuscaTag] = useState("");
+  const [buscando, setBuscando] = useState(false);
 
   useEffect(() => {
     const loadScript = (src) =>
@@ -64,6 +65,10 @@ export default function Maquete3D() {
             viewerContainerRef.current
           );
           viewer.start();
+          // Deixa a renderização mais leve (desliga sombras e suavização pesada)
+          viewer.setQualityLevel(false, false);
+          viewer.setGroundShadow(false);
+          viewer.setGroundReflection(false);
           viewerRef.current = viewer;
 
           const documentId = `urn:${MODEL_URN}`;
@@ -100,15 +105,56 @@ export default function Maquete3D() {
 
   const buscarNoModelo = () => {
     const viewer = viewerRef.current;
-    if (!viewer || !buscaTag.trim()) return;
-    viewer.search(buscaTag.trim(), (dbIds) => {
-      if (dbIds.length === 0) {
-        alert(`TAG "${buscaTag}" não encontrada na maquete.`);
-        return;
-      }
-      viewer.select(dbIds);
-      viewer.fitToView(dbIds);
-    });
+    const tagLimpa = buscaTag.trim();
+    if (!viewer || !tagLimpa) return;
+
+    setBuscando(true);
+    setStatus(`Buscando "${tagLimpa}" na maquete... aguarde.`);
+
+    viewer.search(
+      tagLimpa,
+      (dbIds) => {
+        setBuscando(false);
+        if (!dbIds || dbIds.length === 0) {
+          setStatus(`TAG "${tagLimpa}" não encontrada na maquete.`);
+          return;
+        }
+
+        // Procura o status da linha no Firebase para pintar só ela
+        viewer.clearThemingColors();
+        const encontrada = linhas.find(
+          (l) => l.tag && l.tag.toLowerCase().includes(tagLimpa.toLowerCase())
+        );
+        const st = (encontrada?.status || "").toLowerCase();
+
+        if (window.THREE) {
+          let cor = new window.THREE.Vector4(0.58, 0.64, 0.72, 0.9); // Cinza (Pendente)
+          if (st.includes("100") || st.includes("conclu")) {
+            cor = new window.THREE.Vector4(0.13, 0.77, 0.37, 0.95); // Verde
+          } else if (st.includes("andamento") || st.includes("parcial")) {
+            cor = new window.THREE.Vector4(0.98, 0.57, 0.24, 0.95); // Laranja
+          }
+          dbIds.forEach((id) => viewer.setThemingColor(id, cor));
+        }
+
+        viewer.isolate(dbIds);
+        viewer.fitToView(dbIds);
+        setStatus(`Encontrada: ${tagLimpa} (${dbIds.length} peça(s)).`);
+      },
+      () => {
+        setBuscando(false);
+        setStatus("Erro ao pesquisar no modelo 3D.");
+      },
+      ["name", "TAG", "Tag"]
+    );
+  };
+
+  const mostrarTudo = () => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    viewer.isolate([]);
+    viewer.clearThemingColors();
+    setStatus("");
   };
 
   return (
@@ -140,9 +186,10 @@ export default function Maquete3D() {
         />
         <button
           onClick={buscarNoModelo}
+          disabled={buscando}
           style={{
             padding: "8px 16px",
-            background: "#2563eb",
+            background: buscando ? "#64748b" : "#2563eb",
             color: "#fff",
             border: "none",
             borderRadius: "6px",
@@ -150,17 +197,48 @@ export default function Maquete3D() {
             fontWeight: "bold",
           }}
         >
-          Localizar 3D
+          {buscando ? "Buscando..." : "Localizar 3D"}
         </button>
+        <button
+          onClick={mostrarTudo}
+          style={{
+            padding: "8px 12px",
+            background: "#334155",
+            color: "#fff",
+            border: "none",
+            borderRadius: "6px",
+            cursor: "pointer",
+            fontSize: "12px",
+          }}
+        >
+          Mostrar Tudo
+        </button>
+      </div>
+
+      {/* Legenda rápida de cores */}
+      <div
+        style={{
+          display: "flex",
+          gap: "12px",
+          padding: "6px 12px",
+          background: "#0f172a",
+          color: "#e2e8f0",
+          fontSize: "12px",
+        }}
+      >
+        <span>🟢 Concluído (100%)</span>
+        <span>🟠 Em Andamento</span>
+        <span>⚪ Pendente</span>
       </div>
 
       {status && (
         <div
           style={{
-            padding: "12px",
+            padding: "10px",
             textAlign: "center",
             background: "#fef3c7",
             color: "#92400e",
+            fontWeight: "600",
           }}
         >
           {status}
