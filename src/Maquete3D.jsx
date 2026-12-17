@@ -42,9 +42,21 @@ export default function Maquete3D({ linhas = [] }) {
           env: "AutodeskProduction2",
           api: "streamingV2",
           getAccessToken: async (onTokenReady) => {
-            const resp = await fetch("/api/aps-token");
-            const data = await resp.json();
-            onTokenReady(data.access_token, data.expires_in);
+            try {
+              const resp = await fetch("/api/aps-token");
+              if (!resp.ok) {
+                setStatus(`Erro na rota /api/aps-token (HTTP ${resp.status}). Verifique as chaves na Vercel.`);
+                return;
+              }
+              const data = await resp.json();
+              if (!data.access_token) {
+                setStatus("Token da Autodesk não retornado pela Vercel.");
+                return;
+              }
+              onTokenReady(data.access_token, data.expires_in);
+            } catch (e) {
+              setStatus("Falha de conexão ao buscar token (/api/aps-token).");
+            }
           },
         };
 
@@ -65,9 +77,9 @@ export default function Maquete3D({ linhas = [] }) {
                 setModeloPronto(true);
               });
             },
-            (errCode) => {
+            (errCode, errMsg) => {
               setStatus(
-                `Erro ao carregar modelo (código ${errCode}). Verifique se a conversão terminou.`
+                `Erro ao carregar modelo (código ${errCode}): ${errMsg || "Falha de leitura do manifesto SVF2."}`
               );
             }
           );
@@ -147,6 +159,9 @@ export default function Maquete3D({ linhas = [] }) {
             padding: "8px 12px",
             borderRadius: "6px",
             border: "none",
+            backgroundColor: "#ffffff",
+            color: "#0f172a",
+            fontWeight: "600",
           }}
         />
         <button
