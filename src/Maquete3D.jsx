@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 
 const MODEL_URN =
-  "dXJuOmFkc2sub2JqZWN0czpvcy5vYmplY3Q6dXRlX2F6dWxhb18zZF9idGlqcTNodC9BWlVMQU9fMjAyNi0xMS0wNSUyMG5vdmEubndk";
+  "dXJuOmFkc2sub2JqZWN0czpvcy5vYmplY3Q6dXRlX2F6dWxhb18zZF9idGlqcTNodC8zRF9TVEhfX19wYXN0YXNfTWFycXVpbmhvc18yMDI2Lm53ZA";
 
-export default function Maquete3D({ linhas = [] }) {
+export default function Maquete3D() {
   const viewerContainerRef = useRef(null);
   const viewerRef = useRef(null);
   const [status, setStatus] = useState("Carregando visualizador 3D...");
   const [buscaTag, setBuscaTag] = useState("");
-  const [modeloPronto, setModeloPronto] = useState(false);
 
   useEffect(() => {
     const loadScript = (src) =>
@@ -45,7 +44,7 @@ export default function Maquete3D({ linhas = [] }) {
             try {
               const resp = await fetch("/api/aps-token");
               if (!resp.ok) {
-                setStatus(`Erro na rota /api/aps-token (HTTP ${resp.status}). Verifique as chaves na Vercel.`);
+                setStatus(`Erro na rota /api/aps-token (HTTP ${resp.status}).`);
                 return;
               }
               const data = await resp.json();
@@ -74,12 +73,11 @@ export default function Maquete3D({ linhas = [] }) {
               const defaultModel = doc.getRoot().getDefaultGeometry();
               viewer.loadDocumentNode(doc, defaultModel).then(() => {
                 setStatus("");
-                setModeloPronto(true);
               });
             },
             (errCode, errMsg) => {
               setStatus(
-                `Erro ao carregar modelo (código ${errCode}): ${errMsg || "Falha de leitura do manifesto SVF2."}`
+                `Erro ao carregar modelo (código ${errCode}): ${errMsg || "Verifique se a conversão terminou."}`
               );
             }
           );
@@ -99,30 +97,6 @@ export default function Maquete3D({ linhas = [] }) {
       }
     };
   }, []);
-
-  // Aplica as cores no 3D sempre que o modelo carregar ou a lista de linhas mudar
-  useEffect(() => {
-    const viewer = viewerRef.current;
-    if (!viewer || !modeloPronto || !linhas.length || !window.THREE) return;
-
-    viewer.clearThemingColors();
-
-    const corVerde = new window.THREE.Vector4(0.13, 0.77, 0.37, 0.9);
-    const corLaranja = new window.THREE.Vector4(0.98, 0.57, 0.24, 0.9);
-    const corCinza = new window.THREE.Vector4(0.58, 0.64, 0.72, 0.8);
-
-    linhas.forEach(({ tag, status: statusLinha }) => {
-      if (!tag) return;
-      const st = (statusLinha || "").toLowerCase();
-      let cor = corCinza;
-      if (st.includes("100") || st.includes("conclu")) cor = corVerde;
-      else if (st.includes("andamento") || st.includes("parcial")) cor = corLaranja;
-
-      viewer.search(tag, (dbIds) => {
-        dbIds.forEach((id) => viewer.setThemingColor(id, cor));
-      });
-    });
-  }, [modeloPronto, linhas]);
 
   const buscarNoModelo = () => {
     const viewer = viewerRef.current;
@@ -153,7 +127,7 @@ export default function Maquete3D({ linhas = [] }) {
           value={buscaTag}
           onChange={(e) => setBuscaTag(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && buscarNoModelo()}
-          placeholder="Buscar TAG da tubulação (ex: 10-PL-...)"
+          placeholder="Buscar TAG da tubulação (ex: 20LBC40BR001)"
           style={{
             flex: 1,
             padding: "8px 12px",
@@ -178,22 +152,6 @@ export default function Maquete3D({ linhas = [] }) {
         >
           Localizar 3D
         </button>
-      </div>
-
-      {/* Legenda rápida de cores */}
-      <div
-        style={{
-          display: "flex",
-          gap: "12px",
-          padding: "6px 12px",
-          background: "#0f172a",
-          color: "#e2e8f0",
-          fontSize: "12px",
-        }}
-      >
-        <span>🟢 Concluído (100%)</span>
-        <span>🟠 Em Andamento</span>
-        <span>⚪ Pendente</span>
       </div>
 
       {status && (
