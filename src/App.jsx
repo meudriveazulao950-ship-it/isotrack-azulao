@@ -12,7 +12,7 @@ import {
 } from 'firebase/firestore';
 import rawScopeData from './scopeData.json';
 import { firebaseConfig } from './firebaseConfig';
-
+import Maquete3D from './Maquete3D';
 // Carregador dinâmico de SheetJS (XLSX) via CDN em tempo de execução (evita erro de build no Vite/Vercel)
 async function getXLSX() {
   if (window.XLSX) return window.XLSX;
@@ -1205,6 +1205,7 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-4 flex gap-1 overflow-x-auto border-t border-slate-800/80">
           {[
             { id: 'campo', label: 'Lançamento de Campo', icon: HardHat },
+      { id: 'maquete3d', label: 'Maquete 3D', icon: Layers },
             { id: 'historico', label: `Histórico Multi-Dia (${auditLogs.length})`, icon: History },
             { id: 'prog', label: `Programação Semanal (${kpis.weekCount})`, icon: Calendar },
             { id: 'painel', label: 'Painel / PCP — Visão Geral & KPIs', icon: BarChart3 },
@@ -1240,6 +1241,16 @@ export default function App() {
       )}
 
       {/* MAIN CONTENT */}
+      {activeTab === 'maquete3d' && (
+  <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+    <Maquete3D
+      linhas={items.map((it) => ({
+        tag: it.tag,
+        status: it.pct >= 100 ? 'Concluído' : it.pct > 0 ? 'Em Andamento' : 'Pendente',
+      }))}
+    />
+  </div>
+)}
       <main className="max-w-7xl w-full mx-auto px-4 py-6 flex-1 space-y-6">
         {/* ===================================================================== */}
         {/* ABA 1: CAMPO UNIFICADO (TUBULAÇÃO + EQUIPAMENTOS) + ÚLTIMOS REGISTROS */}
