@@ -12,7 +12,7 @@ import {
 } from 'firebase/firestore';
 import rawScopeData from './scopeData.json';
 import { firebaseConfig } from './firebaseConfig';
-import Maquete3D from './Maquete3D';
+import Maquete3D from './Maquete3D.jsx';
 // Carregador dinâmico de SheetJS (XLSX) via CDN em tempo de execução (evita erro de build no Vite/Vercel)
 async function getXLSX() {
   if (window.XLSX) return window.XLSX;
