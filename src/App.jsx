@@ -215,6 +215,8 @@ export default function App() {
   const [schedArea, setSchedArea] = useState('TODAS');
   const [schedSubView, setSchedSubView] = useState('PROGRAMADAS');
   const [showBatchProgModal, setShowBatchProgModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importPreview, setImportPreview] = useState(null);
   const [includeNewInBatch, setIncludeNewInBatch] = useState(true);
   const [exportDate, setExportDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [batchPasteText, setBatchPasteText] = useState('');
@@ -898,6 +900,186 @@ export default function App() {
   // ============================================================================
   // EXPORTAÇÃO EXCEL (.XLSX) CLARA E ESTRUTURADA (COM FALLBACK CSV)
   // ============================================================================
+  const handleSelectPlannerExcel = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+
+    try {
+      const XLSX = await getXLSX();
+      const buffer = await file.arrayBuffer();
+      const wb = XLSX.read(buffer, { type: 'array' });
+
+      const norm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const parsePct = (val) => {
+        if (val === '' || val === null || val === undefined) return NaN;
+        if (typeof val === 'number') {
+          return val > 0 && val <= 1 ? Number((val * 100).toFixed(1)) : Number(val.toFixed(1));
+        }
+        const cleaned = String(val).replace('%', '').replace(',', '.').trim();
+        const num = Number(cleaned);
+        if (isNaN(num)) return NaN;
+        return num > 0 && num <= 1 ? Number((num * 100).toFixed(1)) : Number(num.toFixed(1));
+      };
+
+      const isTub = wb.SheetNames.includes('AVANÇO JK');
+      const isMec = !isTub && wb.SheetNames.includes('BASE');
+      const sheetName = isTub ? 'AVANÇO JK' : isMec ? 'BASE' : wb.SheetNames[0];
+      const ws = wb.Sheets[sheetName];
+
+      const headerRowIdx = isTub ? 1 : isMec ? 10 : 0;
+      const rows = XLSX.utils.sheet_to_json(ws, { range: headerRowIdx, defval: '' });
+
+      if (!rows.length) {
+        showToast('A planilha selecionada está vazia.');
+        return;
+      }
+
+      const headers = Object.keys(rows[0]);
+      const tagCol = isTub
+        ? 'LINHA'
+        : isMec
+        ? 'TAG'
+        : headers.find((h) => /tag|linha|equip/i.test(h)) || headers[0];
+
+      const pctCol = isTub
+        ? '% AVANÇO LINHA'
+        : isMec
+        ? headers.find((h) => /avanço mont|avanço fab|%/i.test(h)) || headers[20]
+        : headers.find((h) => /avan|%|pct|real|concl/i.test(h)) || headers[1];
+
+      const itemByNormTag = new Map();
+      items.forEach((it) => {
+        itemByNormTag.set(norm(it.tag), it);
+        if (it.iso && it.iso !== '-') itemByNormTag.set(norm(it.iso), it);
+      });
+
+      const toUpdate = [];
+      const skippedHigherField = [];
+      const notFound = [];
+
+      rows.forEach((row) => {
+        const rawTag = String(row[tagCol] || '').trim();
+        const nTag = norm(rawTag);
+        if (!nTag || nTag === 'TAG' || nTag === 'LINHA') return;
+
+        const newPctRaw = parsePct(row[pctCol]);
+        if (isNaN(newPctRaw)) return;
+        const newPct = Math.min(100, Math.max(0, newPctRaw));
+
+        const matched = itemByNormTag.get(nTag);
+        if (!matched) {
+          notFound.push({ tag: rawTag, newPct });
+          return;
+        }
+
+        const currentPct = Number(matched.pct) || 0;
+        if (newPct > currentPct) {
+          toUpdate.push({ item: matched, oldPct: currentPct, newPct });
+        } else {
+          skippedHigherField.push({ item: matched, currentPct, sheetPct: newPct });
+        }
+      });
+
+      setImportPreview({
+        fileName: file.name,
+        sheetName,
+        tagCol,
+        pctCol,
+        toUpdate,
+        skippedHigherField,
+        notFound,
+      });
+      setShowImportModal(true);
+    } catch (err) {
+      console.error(err);
+      showToast('Erro ao ler a planilha. Verifique se é um arquivo .xlsx válido.');
+    }
+  };
+
+  const handleConfirmPlannerImport = async () => {
+    if (!importPreview || importPreview.toUpdate.length === 0) {
+      setShowImportModal(false);
+      return;
+    }
+
+    const fieldTime = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const dateStr = new Date().toLocaleDateString('pt-BR');
+    const nowTs = Date.now();
+    const updatesMap = new Map();
+    const newLogs = [];
+
+    importPreview.toUpdate.forEach(({ item, oldPct, newPct }, idx) => {
+      const baseLen = Number(item.comp) > 0 ? Number(item.comp) : Number(item.areaM2) || 0;
+      const newM = baseLen > 0 ? Number(((baseLen * newPct) / 100).toFixed(2)) : 0;
+
+      const payload = {
+        pct: newPct,
+        isolM: newM,
+        montM: newM,
+        isolPct: newPct,
+        montPct: newPct,
+        updatedBy: `${user.name} (Importação Planilha)`,
+        updatedAt: `${dateStr} ${fieldTime}`,
+      };
+      updatesMap.set(item.id, payload);
+
+      newLogs.push({
+        id: `IMP-${nowTs}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        timestamp: nowTs,
+        itemId: item.id,
+        tipoItem: item.tipoItem,
+        tag: item.tag,
+        area: item.area,
+        dayNum: 0,
+        oldPct,
+        newPct,
+        isolDeltaM: Number((newM - (Number(item.isolM) || 0)).toFixed(2)),
+        montDeltaM: Number((newM - (Number(item.montM) || 0)).toFixed(2)),
+        isolTotalM: newM,
+        montTotalM: newM,
+        isolPct: newPct,
+        montPct: newPct,
+        totalBaseM: baseLen,
+        areaM2: item.areaM2,
+        execM2: Number(((item.areaM2 * newPct) / 100).toFixed(2)),
+        user: user.name,
+        role: 'Importação Planejamento',
+        team: item.team || '-',
+        obs: `Atualizado via planilha: ${importPreview.fileName} (${importPreview.sheetName})`,
+        fieldTime: `${dateStr} ${fieldTime}`,
+        cloudTime: effectiveOnline ? fieldTime : 'Aguardando sinal...',
+        synced: effectiveOnline,
+        type: 'AVANCO',
+      });
+    });
+
+    setItems((prev) => prev.map((it) => (updatesMap.has(it.id) ? { ...it, ...updatesMap.get(it.id) } : it)));
+    setAuditLogs((prev) => [...newLogs, ...prev].slice(0, 500));
+
+    if (effectiveOnline && db) {
+      try {
+        const entries = Array.from(updatesMap.entries());
+        for (let i = 0; i < entries.length; i += 200) {
+          const batch = writeBatch(db);
+          entries.slice(i, i + 200).forEach(([id, payload]) => {
+            batch.set(doc(db, 'isotrack_ute_azulao_items', id), payload, { merge: true });
+          });
+          newLogs.slice(i, i + 200).forEach((log) => {
+            batch.set(doc(db, 'isotrack_ute_azulao_historico', log.id), log, { merge: true });
+          });
+          await batch.commit();
+        }
+      } catch (err) {
+        console.error(err);
+        showToast('Atualizado localmente, mas falhou ao gravar no Firebase.');
+      }
+    }
+
+    showToast(`${importPreview.toUpdate.length} item(ns) atualizado(s) sem perder dados de campo!`);
+    setShowImportModal(false);
+    setImportPreview(null);
+  };
   const mapItemToExcelObj = (it, extraObj = {}) => {
     const dnInfo = parseDNDetails(it.dn, it.tag);
     const execM2 = Number(((it.areaM2 * it.pct) / 100).toFixed(2));
@@ -1919,6 +2101,16 @@ export default function App() {
                   <Download className="w-4 h-4" /> Exportar Base Geral PCP (.xlsx)
                 </button>
               </div>
+              <label className="mt-2 bg-slate-800 hover:bg-slate-700 border border-dashed border-emerald-500/60 text-emerald-300 font-extrabold text-xs py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 cursor-pointer">
+                <FileSpreadsheet className="w-4 h-4" />
+                Importar Avanços do Planejador (.xlsx) — Tubulação ou Mecânica
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleSelectPlannerExcel}
+                  className="hidden"
+                />
+              </label>
             </div>
 
             {/* GRÁFICOS VISÃO GERAL: PACOTES EAP + TOP 10 ÁREAS */}
@@ -2444,6 +2636,68 @@ export default function App() {
               </button>
               <button onClick={handleConfirmBatchSchedule} className="w-2/3 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-400 text-slate-950 font-extrabold text-xs">
                 Programar na Sem-{activeWeek}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+   {showImportModal && importPreview && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 w-full max-w-lg rounded-2xl p-5 space-y-4">
+            <div>
+              <h3 className="font-extrabold text-base text-white">Prévia da Importação de Avanços</h3>
+              <p className="text-xs text-slate-400">
+                Arquivo: <strong className="text-slate-200">{importPreview.fileName}</strong> • Aba:{' '}
+                <strong className="text-sky-400">{importPreview.sheetName}</strong> • Colunas:{' '}
+                <strong className="text-emerald-400">{importPreview.tagCol}</strong> e{' '}
+                <strong className="text-orange-400">{importPreview.pctCol}</strong>
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center text-xs">
+              <div className="bg-emerald-950/60 border border-emerald-500/40 rounded-xl p-3">
+                <div className="text-lg font-black text-emerald-400">{importPreview.toUpdate.length}</div>
+                <div className="text-slate-300">Serão atualizados</div>
+              </div>
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                <div className="text-lg font-black text-sky-400">{importPreview.skippedHigherField.length}</div>
+                <div className="text-slate-400">Mantidos (campo ≥ planilha)</div>
+              </div>
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                <div className="text-lg font-black text-orange-400">{importPreview.notFound.length}</div>
+                <div className="text-slate-400">Não encontrados</div>
+              </div>
+            </div>
+
+            {importPreview.toUpdate.length > 0 && (
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 max-h-40 overflow-y-auto space-y-1 text-xs">
+                {importPreview.toUpdate.slice(0, 30).map((u) => (
+                  <div key={u.item.id} className="flex justify-between gap-2">
+                    <span className="font-mono text-white truncate">{u.item.tag}</span>
+                    <span className="text-emerald-400 font-bold shrink-0">
+                      {u.oldPct}% → {u.newPct}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex gap-2">
+              <button
+                onClick={() => {
+                  setShowImportModal(false);
+                  setImportPreview(null);
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-300"
+              >
+                Cancelar
+              </button>
+              <button
+                disabled={importPreview.toUpdate.length === 0}
+                onClick={handleConfirmPlannerImport}
+                className="w-2/3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-extrabold text-xs"
+              >
+                Confirmar e Atualizar ({importPreview.toUpdate.length})
               </button>
             </div>
           </div>
