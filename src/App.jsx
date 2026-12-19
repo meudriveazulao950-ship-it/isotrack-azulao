@@ -1852,9 +1852,6 @@ let reworkM2 = 0, reworkCount = 0;
     <strong className="text-base text-emerald-400">{fmtNum(kpis.weekExecM2, 1)} m²</strong>
   </div>
   <div>
-    <span className="text-slate-400 block">Fora da Prog. ({kpis.unschedCount})</span>
-    <strong className="text-base text-sky-400">{fmtNum(kpis.unschedExecM2, 1)} m²</strong>
-  </div><div>
   <span className="text-slate-400 block">Fora da Prog. ({kpis.unschedCount})</span>
   <strong className="text-base text-sky-400">{fmtNum(kpis.unschedExecM2, 1)} m²</strong>
 </div>
@@ -1869,16 +1866,7 @@ let reworkM2 = 0, reworkCount = 0;
 <div>
   <span className="text-slate-400 block">Aderência Semanal</span>
   <strong className="text-base text-orange-400">{fmtNum(kpis.weekAdherence, 1)}%</strong>
-</div>
-  <div>
-    <span className="text-slate-400 block">Total Realizado</span>
-    <strong className="text-base text-white">{fmtNum(kpis.weekTotalExecM2, 1)} m²</strong>
-  </div>
-  <div>
-    <span className="text-slate-400 block">Aderência Semanal</span>
-    <strong className="text-base text-orange-400">{fmtNum(kpis.weekAdherence, 1)}%</strong>
-  </div>
-                 
+</div>                    
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
