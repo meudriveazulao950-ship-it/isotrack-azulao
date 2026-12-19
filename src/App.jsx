@@ -445,8 +445,9 @@ let reworkM2 = 0, reworkCount = 0;
   });
 
   unschedCount = unschedTags.size;
+    const unschedTagList = Array.from(unschedTags);
 
-    return {
+    return {      
       totalM2,
       execM2,
       saldoM2: Math.max(0, totalM2 - execM2),
@@ -468,10 +469,11 @@ let reworkM2 = 0, reworkCount = 0;
       weekCount,
       weekProgM2,
       weekExecM2,
-     unschedExecM2,
+     unschedExecM2,   
     unschedCount,
+    unschedTagList,
     reworkM2,
-    reworkCount,
+    reworkCount,     
     weekTotalExecM2: weekExecM2 + unschedExecM2,
     weekAdherence: weekProgM2 > 0 ? (weekExecM2 / weekProgM2) * 100 : 0,
   };
@@ -1878,6 +1880,12 @@ let reworkM2 = 0, reworkCount = 0;
                     Programadas ({kpis.weekCount})
                   </button>
                   <button
+  onClick={() => setSchedSubView('FORA_PROG')}
+  className={`px-3 py-1.5 rounded-lg ${schedSubView === 'FORA_PROG' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}
+>
+  Fora da Prog. ({kpis.unschedCount})
+</button>
+                  <button
                     onClick={() => setSchedSubView('RESUMO')}
                     className={`px-3 py-1.5 rounded-lg ${schedSubView === 'RESUMO' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}
                   >
@@ -1920,7 +1928,64 @@ let reworkM2 = 0, reworkCount = 0;
                 </div>
               )}
             </div>
-
+{schedSubView === 'FORA_PROG' && (
+  <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-x-auto">
+    <table className="w-full text-xs text-left">
+      <thead className="bg-slate-900 text-slate-400 uppercase text-[10px]">
+        <tr>
+          <th className="py-2.5 px-3">TAG</th>
+          <th className="py-2.5 px-3">Área</th>
+          <th className="py-2.5 px-3 text-right">Lançado na Sem. {activeWeek}</th>
+          <th className="py-2.5 px-3">Último Lançamento</th>
+          <th className="py-2.5 px-3">Perfil</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-slate-800/70">
+        {kpis.unschedTagList.length === 0 ? (
+          <tr>
+            <td colSpan={5} className="py-6 text-center text-slate-500">
+              Nenhum lançamento fora da programação na Semana {activeWeek}.
+            </td>
+          </tr>
+        ) : (
+          kpis.unschedTagList
+            .map((tagKey) => {
+              const logsDaTag = (auditLogs || []).filter((log) => {
+                const datePart = String(log.fieldTime || '').split(' ')[0];
+                const [dd, mm, yyyy] = datePart.split('/').map(Number);
+                if (!dd || !mm || !yyyy) return false;
+                const diffDays = Math.floor((new Date(yyyy, mm - 1, dd) - new Date(2024, 2, 4)) / 86400000);
+                const logWeek = diffDays >= 0 ? String(Math.floor(diffDays / 7) + 1) : null;
+                return (
+                  String(logWeek) === String(activeWeek) &&
+                  log.type !== 'RETRABALHO' &&
+                  String(log.tag || '').trim().toUpperCase() === tagKey
+                );
+              });
+              const m2Sem = logsDaTag.reduce((acc, l) => acc + (Number(l.execM2) || 0), 0);
+              const itemBase = items.find((it) => String(it.tag || '').trim().toUpperCase() === tagKey);
+              const lastLog = logsDaTag[0];
+              return { tagKey, area: itemBase?.area || '-', m2Sem, lastLog };
+            })
+            .filter(
+              (row) =>
+                (schedArea === 'TODAS' || row.area === schedArea) &&
+                (!schedSearch || `${row.tagKey} ${row.area}`.toLowerCase().includes(schedSearch.toLowerCase()))
+            )
+            .map((row) => (
+              <tr key={row.tagKey} className="hover:bg-slate-900/60">
+                <td className="py-2 px-3 font-mono font-bold text-white">{row.tagKey}</td>
+                <td className="py-2 px-3 text-slate-300">{row.area}</td>
+                <td className="py-2 px-3 text-right font-bold text-emerald-400">{fmtNum(row.m2Sem, 2)} m²</td>
+                <td className="py-2 px-3 text-slate-400 font-mono">{row.lastLog?.fieldTime || '-'}</td>
+                <td className="py-2 px-3 text-sky-300">{row.lastLog?.user || '-'}</td>
+              </tr>
+            ))
+        )}
+      </tbody>
+    </table>
+  </div>
+)}
             {schedSubView === 'PROGRAMADAS' &&
               items
                 .filter(
