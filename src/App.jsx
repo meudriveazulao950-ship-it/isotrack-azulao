@@ -374,6 +374,7 @@ export default function App() {
     let eqpM2 = 0, eqpExecM2 = 0, eqpCount = 0;
     let doneCount = 0, inProgressCount = 0;
     let weekProgM2 = 0, weekExecM2 = 0, weekCount = 0;
+let unschedExecM2 = 0, unschedCount = 0;
 
     items.forEach((it) => {
       const a = Number(it.areaM2) || 0;
@@ -399,11 +400,14 @@ export default function App() {
 
       if (p >= 100) doneCount++;
       else if (p > 0) inProgressCount++;
-
-      if (String(it.semProg) === String(activeWeek)) {
-        weekCount++;
-        weekProgM2 += a;
-        weekExecM2 += ex;
+if (String(it.semProg) === String(activeWeek)) {
+      weekCount++;
+      weekProgM2 += a;
+      weekExecM2 += ex;
+    } else if (ex > 0) {
+      unschedCount++;
+      unschedExecM2 += ex;
+    }
       }
     });
 
@@ -429,6 +433,9 @@ export default function App() {
       weekCount,
       weekProgM2,
       weekExecM2,
+      unschedExecM2,
+    unschedCount,
+    weekTotalExecM2: weekExecM2 + unschedExecM2,
       weekAdherence: weekProgM2 > 0 ? (weekExecM2 / weekProgM2) * 100 : 0,
     };
   }, [items, activeWeek]);
@@ -1803,21 +1810,23 @@ export default function App() {
                     <option key={w} value={w}>Semana {w}</option>
                   ))}
                 </select>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950 p-3.5 rounded-xl border border-slate-800 text-xs">
-                <div>
-                  <span className="text-slate-400 block">Programado Sem-{activeWeek}</span>
-                  <strong className="text-base text-white">{fmtNum(kpis.weekProgM2, 1)} m²</strong> ({kpis.weekCount} itens)
-                </div>
-                <div>
-                  <span className="text-slate-400 block">Realizado na Programação</span>
-                  <strong className="text-base text-emerald-400">{fmtNum(kpis.weekExecM2, 1)} m²</strong>
-                </div>
-                <div>
-                  <span className="text-slate-400 block">Aderência Semanal</span>
-                  <strong className="text-base text-orange-400">{fmtNum(kpis.weekAdherence, 1)}%</strong>
-                </div>
+              <div>
+    <span className="text-slate-400 block">Realizado na Programação</span>
+    <strong className="text-base text-emerald-400">{fmtNum(kpis.weekExecM2, 1)} m²</strong>
+  </div>
+  <div>
+    <span className="text-slate-400 block">Fora da Prog. ({kpis.unschedCount})</span>
+    <strong className="text-base text-sky-400">{fmtNum(kpis.unschedExecM2, 1)} m²</strong>
+  </div>
+  <div>
+    <span className="text-slate-400 block">Total Realizado</span>
+    <strong className="text-base text-white">{fmtNum(kpis.weekTotalExecM2, 1)} m²</strong>
+  </div>
+  <div>
+    <span className="text-slate-400 block">Aderência Semanal</span>
+    <strong className="text-base text-orange-400">{fmtNum(kpis.weekAdherence, 1)}%</strong>
+  </div>
+                 
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
