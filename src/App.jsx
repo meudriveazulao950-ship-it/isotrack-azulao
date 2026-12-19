@@ -373,8 +373,9 @@ export default function App() {
     let tubM2 = 0, tubExecM2 = 0, tubCount = 0;
     let eqpM2 = 0, eqpExecM2 = 0, eqpCount = 0;
     let doneCount = 0, inProgressCount = 0;
-    let weekProgM2 = 0, weekExecM2 = 0, weekCount = 0;
+  let weekProgM2 = 0, weekExecM2 = 0, weekCount = 0;
 let unschedExecM2 = 0, unschedCount = 0;
+let reworkM2 = 0, reworkCount = 0;
 
     items.forEach((it) => {
       const a = Number(it.areaM2) || 0;
@@ -399,16 +400,51 @@ let unschedExecM2 = 0, unschedCount = 0;
       }
 
       if (p >= 100) doneCount++;
-      else if (p > 0) inProgressCount++;
-if (String(it.semProg) === String(activeWeek)) {
+     if (String(it.semProg) === String(activeWeek)) {
       weekCount++;
       weekProgM2 += a;
       weekExecM2 += ex;
-    } else if (ex > 0) {
-      unschedCount++;
-      unschedExecM2 += ex;
     }
-    });
+  });
+
+  // Mapeia TAGs que ESTÃO programadas na semana ativa
+  const progTagSet = new Set(
+    items
+      .filter((it) => String(it.semProg) === String(activeWeek))
+      .map((it) => String(it.tag || '').trim().toUpperCase())
+  );
+
+  // Calcula número da semana (ex: "146") a partir de fieldTime ("DD/MM/YYYY HH:mm")
+  const getWeekFromFieldTime = (ft) => {
+    if (!ft) return null;
+    const datePart = String(ft).split(' ')[0];
+    const [dd, mm, yyyy] = datePart.split('/').map(Number);
+    if (!dd || !mm || !yyyy) return null;
+    const d = new Date(yyyy, mm - 1, dd);
+    const start = new Date(2024, 2, 4); // 04/03/2024 = ref. semana 1
+    const diffDays = Math.floor((d - start) / 86400000);
+    return diffDays >= 0 ? String(Math.floor(diffDays / 7) + 1) : null;
+  };
+
+  const unschedTags = new Set();
+
+  (auditLogs || []).forEach((log) => {
+    const logWeek = getWeekFromFieldTime(log.fieldTime);
+    if (String(logWeek) !== String(activeWeek)) return;
+
+    const m2 = Number(log.execM2) || 0;
+    const tagKey = String(log.tag || '').trim().toUpperCase();
+
+    if (log.type === 'RETRABALHO') {
+      reworkCount++;
+      reworkM2 += m2;
+    } else if (!progTagSet.has(tagKey) && m2 > 0) {
+      unschedExecM2 += m2;
+      unschedTags.add(tagKey);
+    }
+  });
+
+  unschedCount = unschedTags.size;
 
     return {
       totalM2,
@@ -432,12 +468,14 @@ if (String(it.semProg) === String(activeWeek)) {
       weekCount,
       weekProgM2,
       weekExecM2,
-      unschedExecM2,
+     unschedExecM2,
     unschedCount,
+    reworkM2,
+    reworkCount,
     weekTotalExecM2: weekExecM2 + unschedExecM2,
-      weekAdherence: weekProgM2 > 0 ? (weekExecM2 / weekProgM2) * 100 : 0,
-    };
-  }, [items, activeWeek]);
+    weekAdherence: weekProgM2 > 0 ? (weekExecM2 / weekProgM2) * 100 : 0,
+  };
+}, [items, activeWeek, auditLogs]);
 
   // Breakdown por Pacote EAP
   const eapBreakdown = useMemo(
@@ -1816,7 +1854,22 @@ if (String(it.semProg) === String(activeWeek)) {
   <div>
     <span className="text-slate-400 block">Fora da Prog. ({kpis.unschedCount})</span>
     <strong className="text-base text-sky-400">{fmtNum(kpis.unschedExecM2, 1)} m²</strong>
-  </div>
+  </div><div>
+  <span className="text-slate-400 block">Fora da Prog. ({kpis.unschedCount})</span>
+  <strong className="text-base text-sky-400">{fmtNum(kpis.unschedExecM2, 1)} m²</strong>
+</div>
+<div>
+  <span className="text-slate-400 block">Retrabalho ({kpis.reworkCount})</span>
+  <strong className="text-base text-rose-400">{fmtNum(kpis.reworkM2, 1)} m²</strong>
+</div>
+<div>
+  <span className="text-slate-400 block">Total Realizado</span>
+  <strong className="text-base text-white">{fmtNum(kpis.weekTotalExecM2, 1)} m²</strong>
+</div>
+<div>
+  <span className="text-slate-400 block">Aderência Semanal</span>
+  <strong className="text-base text-orange-400">{fmtNum(kpis.weekAdherence, 1)}%</strong>
+</div>
   <div>
     <span className="text-slate-400 block">Total Realizado</span>
     <strong className="text-base text-white">{fmtNum(kpis.weekTotalExecM2, 1)} m²</strong>
