@@ -517,11 +517,13 @@ let reworkM2 = 0, reworkCount = 0;
       }));
   }, [items]);
 
-  const weeklySummary = useMemo(() => {
+ const weeklySummary = useMemo(() => {
     const weekItems = items.filter((it) => String(it.semProg) === String(activeWeek));
+    const weekTagSet = new Set(weekItems.map((it) => String(it.tag || '').trim().toUpperCase()));
     const byTeamMap = new Map(), byAreaMap = new Map();
     let totalCompM = 0, execCompM = 0, doneItems = 0;
 
+    // 1. Itens programados da semana
     weekItems.forEach((it) => {
       const execArea = (it.areaM2 * it.pct) / 100;
       const c = Number(it.comp) || 0;
@@ -530,7 +532,18 @@ let reworkM2 = 0, reworkCount = 0;
       if (it.pct >= 100) doneItems++;
 
       const tk = it.team?.trim() || 'Sem Encarregado Definido';
-      const tc = byTeamMap.get(tk) || { name: tk, count: 0, done: 0, progM2: 0, execM2: 0, compM: 0 };
+      const tc = byTeamMap.get(tk) || {
+        name: tk,
+        count: 0,
+        done: 0,
+        progM2: 0,
+        execM2: 0,
+        unschedM2: 0,
+        unschedCount: 0,
+        reworkM2: 0,
+        compM: 0,
+        dailyMap: new Map(),
+      };
       tc.count++;
       if (it.pct >= 100) tc.done++;
       tc.progM2 += it.areaM2;
@@ -547,16 +560,75 @@ let reworkM2 = 0, reworkCount = 0;
       byAreaMap.set(ak, ac);
     });
 
+    // 2. Lançamentos do auditLogs na semana (Fora da Prog. + Histórico diário)
+    (auditLogs || []).forEach((log) => {
+      const datePart = String(log.fieldTime || '').split(' ')[0];
+      const [dd, mm, yyyy] = datePart.split('/').map(Number);
+      if (!dd || !mm || !yyyy) return;
+      const diffDays = Math.floor((new Date(yyyy, mm - 1, dd) - new Date(2024, 2, 4)) / 86400000);
+      const logWeek = diffDays >= 0 ? String(Math.floor(diffDays / 7) + 1) : null;
+      if (String(logWeek) !== String(activeWeek)) return;
+
+      const tk = (log.team || log.user || 'Sem Encarregado Definido').trim();
+      const tc = byTeamMap.get(tk) || {
+        name: tk,
+        count: 0,
+        done: 0,
+        progM2: 0,
+        execM2: 0,
+        unschedM2: 0,
+        unschedCount: 0,
+        reworkM2: 0,
+        compM: 0,
+        dailyMap: new Map(),
+      };
+
+      const tagKey = String(log.tag || '').trim().toUpperCase();
+      const m2 = Number(log.execM2) || 0;
+      const isRework = log.type === 'RETRABALHO';
+      const isProg = weekTagSet.has(tagKey);
+
+      if (isRework) {
+        tc.reworkM2 += m2;
+      } else if (!isProg) {
+        tc.unschedM2 += m2;
+        tc.unschedCount++;
+      }
+
+      const dayEntry = tc.dailyMap.get(datePart) || { date: datePart, totalM2: 0, logs: [] };
+      dayEntry.totalM2 += isRework ? 0 : m2;
+      dayEntry.logs.push({
+        tag: tagKey || '-',
+        m2,
+        isProg,
+        isRework,
+        time: String(log.fieldTime || '').split(' ')[1] || '',
+      });
+      tc.dailyMap.set(datePart, dayEntry);
+      byTeamMap.set(tk, tc);
+    });
+
+    const byTeam = Array.from(byTeamMap.values())
+      .map((t) => ({
+        ...t,
+        totalExecM2: t.execM2 + t.unschedM2,
+        daily: Array.from(t.dailyMap.values()).sort((a, b) => {
+          const [d1, m1, y1] = a.date.split('/').map(Number);
+          const [d2, m2, y2] = b.date.split('/').map(Number);
+          return new Date(y2, m2 - 1, d2) - new Date(y1, m1 - 1, d1);
+        }),
+      }))
+      .sort((a, b) => b.totalExecM2 - a.totalExecM2);
+
     return {
       totalItems: weekItems.length,
       doneItems,
       totalCompM,
       execCompM,
-      byTeam: Array.from(byTeamMap.values()).sort((a, b) => b.progM2 - a.progM2),
+      byTeam,
       byArea: Array.from(byAreaMap.values()).sort((a, b) => b.progM2 - a.progM2),
     };
-  }, [items, activeWeek]);
-
+  }, [items, activeWeek, auditLogs]);
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((it) => {
@@ -2041,12 +2113,78 @@ let reworkM2 = 0, reworkCount = 0;
                     <Copy className="w-3.5 h-3.5" /> Copiar WhatsApp
                   </button>
                 </div>
-                {weeklySummary.byTeam.map((t) => (
-                  <div key={t.name} className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs flex justify-between">
-                    <span className="font-bold text-slate-200">{t.name} ({t.count} itens)</span>
-                    <span className="font-black text-emerald-400">
-                      {fmtNum(t.execM2, 1)} / {fmtNum(t.progM2, 1)} m²
-                    </span>
+               {weeklySummary.byTeam.map((t) => {
+  const isOpen = expandedTeam === t.name;
+  return (
+    <div key={t.name} className="rounded-xl bg-slate-950 border border-slate-800 overflow-hidden text-xs">
+      <button
+        type="button"
+        onClick={() => setExpandedTeam(isOpen ? null : t.name)}
+        className="w-full p-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-slate-900/60 transition"
+      >
+        <div className="flex items-center gap-2">
+          <span className="text-slate-500 text-[10px]">{isOpen ? '▼' : '▶'}</span>
+          <span className="font-bold text-slate-200">
+            {t.name}{' '}
+            <span className="text-slate-500 font-normal">
+              ({t.count} {t.count === 1 ? 'item' : 'itens'} prog.
+              {t.unschedCount > 0 ? ` + ${t.unschedCount} fora` : ''})
+            </span>
+          </span>
+        </div>
+        <div className="flex items-center gap-3 font-black">
+          <span className="text-emerald-400">
+            Prog: {fmtNum(t.execM2, 1)} / {fmtNum(t.progM2, 1)} m²
+          </span>
+          {t.unschedM2 > 0 && (
+            <span className="text-sky-400">Fora: +{fmtNum(t.unschedM2, 1)} m²</span>
+          )}
+          <span className="text-white">Total: {fmtNum(t.totalExecM2, 1)} m²</span>
+        </div>
+      </button>
+
+      {isOpen && (
+        <div className="border-t border-slate-800 bg-slate-900/40 p-3 space-y-2">
+          {t.daily.length === 0 ? (
+            <p className="text-slate-500 text-center py-2">
+              Nenhum lançamento diário registrado na Semana {activeWeek}.
+            </p>
+          ) : (
+            t.daily.map((day) => (
+              <div key={day.date} className="bg-slate-950/80 border border-slate-800/80 rounded-lg p-2.5">
+                <div className="flex items-center justify-between mb-1.5 pb-1 border-b border-slate-800/70">
+                  <span className="font-mono font-bold text-orange-400">{day.date}</span>
+                  <span className="font-bold text-white">{fmtNum(day.totalM2, 2)} m² no dia</span>
+                </div>
+                <div className="space-y-1">
+                  {day.logs.map((lg, idx) => (
+                    <div key={`${lg.tag}-${idx}`} className="flex items-center justify-between text-[11px]">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-slate-200">{lg.tag}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                            lg.isRework
+                              ? 'bg-rose-500/20 text-rose-400'
+                              : lg.isProg
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : 'bg-sky-500/20 text-sky-400'
+                          }`}
+                        >
+                          {lg.isRework ? 'RETRABALHO' : lg.isProg ? 'PROG' : 'FORA PROG'}
+                        </span>
+                      </div>
+                      <span className="font-mono text-slate-300">{fmtNum(lg.m2, 2)} m²</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+})}
                   </div>
                 ))}
               </div>
