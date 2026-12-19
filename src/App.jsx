@@ -2185,9 +2185,7 @@ let reworkM2 = 0, reworkCount = 0;
     </div>
   );
 })}
-                  </div>
-                ))}
-              </div>
+               </div>
             )}
 
             {schedSubView === 'ADICIONAR' &&
