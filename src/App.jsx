@@ -408,7 +408,6 @@ if (String(it.semProg) === String(activeWeek)) {
       unschedCount++;
       unschedExecM2 += ex;
     }
-      }
     });
 
     return {
