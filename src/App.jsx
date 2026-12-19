@@ -214,6 +214,7 @@ export default function App() {
   const [schedSearch, setSchedSearch] = useState('');
   const [schedArea, setSchedArea] = useState('TODAS');
   const [schedSubView, setSchedSubView] = useState('PROGRAMADAS');
+  const [expandedTeam, setExpandedTeam] = useState(null);
   const [showBatchProgModal, setShowBatchProgModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [importPreview, setImportPreview] = useState(null);
