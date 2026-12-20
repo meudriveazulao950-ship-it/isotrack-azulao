@@ -1938,14 +1938,6 @@ execM2: Number(modalCalc.execM2.toFixed(2)),
     );
   })()}
 </td>
-```[cite: 27]
-
----
-
-### 2. *(Opcional, mas recomendado)* Card de histórico — linha **1817**
-Para não ficar diferente da tabela, substitua a linha **1817**:
-```jsx
-<span className="font-bold text-emerald-300">{fmtNum(log.execM2, 2)} m²</span>
                         <td className="py-2 px-3 text-slate-400">{h.obs}</td>
                       </tr>
                     ))}
