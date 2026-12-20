@@ -433,7 +433,12 @@ let reworkM2 = 0, reworkCount = 0;
     const logWeek = getWeekFromFieldTime(log.fieldTime);
     if (String(logWeek) !== String(activeWeek)) return;
 
-    const m2 = Number(log.execM2) || 0;
+  const m2 =
+  log.deltaM2 !== undefined
+    ? Number(log.deltaM2) || 0
+    : log.newPct !== undefined && log.oldPct !== undefined && log.areaM2
+    ? Number(((Number(log.areaM2) * (Number(log.newPct) - Number(log.oldPct))) / 100).toFixed(2))
+    : Number(log.execM2) || 0;
     const tagKey = String(log.tag || '').trim().toUpperCase();
 
     if (log.type === 'RETRABALHO') {
@@ -794,7 +799,8 @@ let reworkM2 = 0, reworkCount = 0;
       montPct: payload.montPct,
       totalBaseM: modalCalc.baseLen,
       areaM2: selectedItem.areaM2,
-      execM2: Number(modalCalc.execM2.toFixed(2)),
+     deltaM2: Number(((selectedItem.areaM2 * (clampedPct - (Number(selectedItem.pct) || 0))) / 100).toFixed(2)),
+execM2: Number(modalCalc.execM2.toFixed(2)),
       user: user.name,
       role: user.roleLabel,
       team: payload.team,
