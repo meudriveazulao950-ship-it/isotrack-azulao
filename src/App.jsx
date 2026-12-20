@@ -554,7 +554,7 @@ let reworkM2 = 0, reworkCount = 0;
       tc.count++;
       if (it.pct >= 100) tc.done++;
       tc.progM2 += it.areaM2;
-      tc.execM2 += execArea;
+     // tc.execM2 += execArea;
       tc.compM += c;
       byTeamMap.set(tk, tc);
 
@@ -607,7 +607,9 @@ let reworkM2 = 0, reworkCount = 0;
       } else if (!isProg) {
         tc.unschedM2 += m2;
         tc.unschedCount++;
-      }
+      } else {
+  tc.execM2 += m2;
+}
 
       const dayEntry = tc.dailyMap.get(datePart) || { date: datePart, totalM2: 0, logs: [] };
       dayEntry.totalM2 += isRework ? 0 : m2;
