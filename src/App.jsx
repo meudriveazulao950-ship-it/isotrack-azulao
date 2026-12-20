@@ -1814,7 +1814,21 @@ execM2: Number(modalCalc.execM2.toFixed(2)),
                         <span className="text-slate-400">
                           {fmtNum(log.oldPct, 1)}% → <strong className="text-orange-400">{fmtNum(log.newPct, 1)}%</strong>
                         </span>
-                        <span className="font-bold text-emerald-300">{fmtNum(log.execM2, 2)} m²</span>
+                       {(() => {
+  const d =
+    log.type === 'RETRABALHO'
+      ? Math.abs(Number(log.execM2) || 0)
+      : log.deltaM2 !== undefined
+      ? Math.max(0, Number(log.deltaM2) || 0)
+      : log.newPct !== undefined && log.oldPct !== undefined && log.areaM2
+      ? Math.max(0, Number(((Number(log.areaM2) * (Number(log.newPct) - Number(log.oldPct))) / 100).toFixed(2)))
+      : Math.max(0, Number(log.execM2) || 0);
+  return (
+    <span className="font-bold text-emerald-300">
+      +{fmtNum(d, 2)} m² <span className="text-[10px] text-slate-500 font-normal">(acum: {fmtNum(log.execM2, 2)})</span>
+    </span>
+  );
+})()}
                       </div>
 
                       {log.obs && <div className="text-[10px] text-slate-400 italic">“{log.obs}”</div>}
@@ -1906,7 +1920,32 @@ execM2: Number(modalCalc.execM2.toFixed(2)),
                         <td className="py-2 px-3 text-right font-bold text-orange-400">
                           {fmtNum(h.oldPct, 1)}% → {fmtNum(h.newPct, 1)}%
                         </td>
-                        <td className="py-2 px-3 text-right font-bold text-white">{fmtNum(h.execM2, 2)} m²</td>
+                        <td className="py-2 px-3 text-right whitespace-nowrap">
+  {(() => {
+    const d =
+      h.type === 'RETRABALHO'
+        ? Math.abs(Number(h.execM2) || 0)
+        : h.deltaM2 !== undefined
+        ? Math.max(0, Number(h.deltaM2) || 0)
+        : h.newPct !== undefined && h.oldPct !== undefined && h.areaM2
+        ? Math.max(0, Number(((Number(h.areaM2) * (Number(h.newPct) - Number(h.oldPct))) / 100).toFixed(2)))
+        : Math.max(0, Number(h.execM2) || 0);
+    return (
+      <>
+        <div className="font-bold text-emerald-400">+{fmtNum(d, 2)} m²</div>
+        <div className="text-[10px] text-slate-500">acum: {fmtNum(h.execM2, 2)} m²</div>
+      </>
+    );
+  })()}
+</td>
+```[cite: 27]
+
+---
+
+### 2. *(Opcional, mas recomendado)* Card de histórico — linha **1817**
+Para não ficar diferente da tabela, substitua a linha **1817**:
+```jsx
+<span className="font-bold text-emerald-300">{fmtNum(log.execM2, 2)} m²</span>
                         <td className="py-2 px-3 text-slate-400">{h.obs}</td>
                       </tr>
                     ))}
