@@ -434,11 +434,13 @@ let reworkM2 = 0, reworkCount = 0;
     if (String(logWeek) !== String(activeWeek)) return;
 
   const m2 =
-  log.deltaM2 !== undefined
-    ? Number(log.deltaM2) || 0
+  log.type === 'RETRABALHO'
+    ? Math.abs(Number(log.execM2) || 0)
+    : log.deltaM2 !== undefined
+    ? Math.max(0, Number(log.deltaM2) || 0)
     : log.newPct !== undefined && log.oldPct !== undefined && log.areaM2
-    ? Number(((Number(log.areaM2) * (Number(log.newPct) - Number(log.oldPct))) / 100).toFixed(2))
-    : Number(log.execM2) || 0;
+    ? Math.max(0, Number(((Number(log.areaM2) * (Number(log.newPct) - Number(log.oldPct))) / 100).toFixed(2)))
+    : Math.max(0, Number(log.execM2) || 0);
     const tagKey = String(log.tag || '').trim().toUpperCase();
 
     if (log.type === 'RETRABALHO') {
@@ -589,7 +591,14 @@ let reworkM2 = 0, reworkCount = 0;
       };
 
       const tagKey = String(log.tag || '').trim().toUpperCase();
-      const m2 = Number(log.execM2) || 0;
+      const m2 =
+  log.type === 'RETRABALHO'
+    ? Math.abs(Number(log.execM2) || 0)
+    : log.deltaM2 !== undefined
+    ? Math.max(0, Number(log.deltaM2) || 0)
+    : log.newPct !== undefined && log.oldPct !== undefined && log.areaM2
+    ? Math.max(0, Number(((Number(log.areaM2) * (Number(log.newPct) - Number(log.oldPct))) / 100).toFixed(2)))
+    : Math.max(0, Number(log.execM2) || 0);
       const isRework = log.type === 'RETRABALHO';
       const isProg = weekTagSet.has(tagKey);
 
