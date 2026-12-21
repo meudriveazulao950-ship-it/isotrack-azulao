@@ -403,8 +403,7 @@ let reworkM2 = 0, reworkCount = 0;
       if (p >= 100) doneCount++;
      if (String(it.semProg) === String(activeWeek)) {
       weekCount++;
-      weekProgM2 += a;
-      weekExecM2 += ex;
+      weekProgM2 += a;      
     }
   });
 
@@ -443,13 +442,17 @@ let reworkM2 = 0, reworkCount = 0;
     : Math.max(0, Number(log.execM2) || 0);
     const tagKey = String(log.tag || '').trim().toUpperCase();
 
-    if (log.type === 'RETRABALHO') {
-      reworkCount++;
-      reworkM2 += m2;
-    } else if (!progTagSet.has(tagKey) && m2 > 0) {
-      unschedExecM2 += m2;
-      unschedTags.add(tagKey);
-    }
+   if (log.type === 'RETRABALHO') {
+        reworkCount++;
+        reworkM2 += m2;
+      } else if (m2 > 0) {
+        if (progTagSet.has(tagKey)) {
+          weekExecM2 += m2;
+        } else {
+          unschedExecM2 += m2;
+          unschedTags.add(tagKey);
+        }
+      }
   });
 
   unschedCount = unschedTags.size;
@@ -1971,25 +1974,34 @@ execM2: Number(modalCalc.execM2.toFixed(2)),
                   ))}
                 </select>
               <div>
-    <span className="text-slate-400 block">Realizado na Programação</span>
-    <strong className="text-base text-emerald-400">{fmtNum(kpis.weekExecM2, 1)} m²</strong>
-  </div>
-  <div>
-  <span className="text-slate-400 block">Fora da Prog. ({kpis.unschedCount})</span>
-  <strong className="text-base text-sky-400">{fmtNum(kpis.unschedExecM2, 1)} m²</strong>
-</div>
-<div>
-  <span className="text-slate-400 block">Retrabalho ({kpis.reworkCount})</span>
-  <strong className="text-base text-rose-400">{fmtNum(kpis.reworkM2, 1)} m²</strong>
-</div>
-<div>
-  <span className="text-slate-400 block">Total Realizado</span>
-  <strong className="text-base text-white">{fmtNum(kpis.weekTotalExecM2, 1)} m²</strong>
-</div>
-<div>
-  <span className="text-slate-400 block">Aderência Semanal</span>
-  <strong className="text-base text-orange-400">{fmtNum(kpis.weekAdherence, 1)}%</strong>
-</div>                    
+   <div className="flex flex-wrap items-center gap-5">
+                <div>
+                  <span className="text-slate-400 block">Programado ({kpis.weekCount})</span>
+                  <strong className="text-base text-amber-400">{fmtNum(kpis.weekProgM2, 1)} m²</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 block">Realizado na Programação</span>
+                  <strong className="text-base text-emerald-400">{fmtNum(kpis.weekExecM2, 1)} m²</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 block">Fora da Prog. ({kpis.unschedCount})</span>
+                  <strong className="text-base text-sky-400">{fmtNum(kpis.unschedExecM2, 1)} m²</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 block">Retrabalho ({kpis.reworkCount})</span>
+                  <strong className="text-base text-rose-400">{fmtNum(kpis.reworkM2, 1)} m²</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 block">Total Realizado</span>
+                  <strong className="text-base text-white">
+                    {fmtNum(kpis.weekExecM2 + kpis.unschedExecM2 + kpis.reworkM2, 1)} m²
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 block">Aderência Semanal</span>
+                  <strong className="text-base text-orange-400">{fmtNum(kpis.weekAdherence, 1)}%</strong>
+                </div>
+              </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
