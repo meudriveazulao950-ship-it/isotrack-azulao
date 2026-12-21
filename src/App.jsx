@@ -1361,7 +1361,43 @@ execM2: Number(modalCalc.execM2.toFixed(2)),
       `IsoTrack_UTE_Sem-${activeWeek}`
     );
   };
+const handleCarryOverPrevWeek = async () => {
+    const prevWeek = String(Number(activeWeek) - 1);
+    const pendingItems = items.filter(
+      (it) => String(it.semProg) === prevWeek && (Number(it.pct) || 0) < 100
+    );
 
+    if (pendingItems.length === 0) {
+      showToast(`Nenhuma pendência não concluída na Semana ${prevWeek}.`);
+      return;
+    }
+
+    const ok = window.confirm(
+      `Encontramos ${pendingItems.length} item(ns) da Semana ${prevWeek} ainda não concluído(s) (< 100%).\n\nDeseja puxar todos para a Semana ${activeWeek}?`
+    );
+    if (!ok) return;
+
+    const pendingIds = new Set(pendingItems.map((it) => it.id));
+
+    // Atualiza na tela imediatamente
+    setItems((prev) =>
+      prev.map((it) =>
+        pendingIds.has(it.id) ? { ...it, semProg: String(activeWeek) } : it
+      )
+    );
+
+    // Atualiza no Firebase (Firestore) para sincronizar com toda a equipe
+    try {
+      for (const it of pendingItems) {
+        const ref = doc(db, 'items', String(it.id)); // ajuste 'items' se o nome da sua coleção for diferente
+        await updateDoc(ref, { semProg: String(activeWeek) });
+      }
+      showToast(`${pendingItems.length} pendência(s) puxada(s) para a Semana ${activeWeek}!`);
+    } catch (err) {
+      console.error('Erro ao puxar pendências:', err);
+      showToast('Atualizado localmente. Verifique a conexão para sincronizar.');
+    }
+  };
   const handleExportFullExcel = () => {
     const resumoEap = eapBreakdown.map((p) => ({
       'Código EAP': p.cod,
@@ -2032,12 +2068,22 @@ execM2: Number(modalCalc.execM2.toFixed(2)),
                   </button>
                 </div>
 
+               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => (user?.canSchedule ? handleCarryOverPrevWeek() : showToast('Sem permissão para programar.'))}
+                  className="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 font-bold text-xs px-3 py-2 rounded-xl flex items-center gap-1.5 transition"
+                >
+                  ↻ Puxar Pendências (Sem. {Number(activeWeek) - 1})
+                </button>
+
                 <button
                   onClick={() => (user?.canSchedule ? setShowBatchProgModal(true) : showToast('Sem permissão para programar.'))}
                   className="bg-orange-500 hover:bg-orange-400 text-slate-950 font-extrabold text-xs px-4 py-2 rounded-xl flex items-center gap-1.5"
                 >
                   <ClipboardList className="w-4 h-4" /> Colar Lista do Excel (Lote)
                 </button>
+              </div>
               </div>
 
               {schedSubView !== 'RESUMO' && (
