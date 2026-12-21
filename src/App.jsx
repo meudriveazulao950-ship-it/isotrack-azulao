@@ -2003,7 +2003,7 @@ execM2: Number(modalCalc.execM2.toFixed(2)),
                 </div>
               </div>
               </div>
-
+</div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-extrabold">
                   <button
