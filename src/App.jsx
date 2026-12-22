@@ -1383,16 +1383,35 @@ const handleCarryOverPrevWeek = async () => {
       )
     );
 
-    // Atualiza no Firebase (Firestore) para sincronizar com toda a equipe
-    try {
-      for (const it of pendingItems) {
-        const ref = doc(db, 'items', String(it.id)); // ajuste 'items' se o nome da sua coleção for diferente
-        await updateDoc(ref, { semProg: String(activeWeek) });
+   // Atualiza no Firebase (Firestore) usando o mesmo padrão em lote do app
+    if (effectiveOnline && db) {
+      try {
+        for (let i = 0; i < pendingItems.length; i += 400) {
+          const batch = writeBatch(db);
+          pendingItems.slice(i, i + 400).forEach((it) => {
+            batch.set(
+              doc(db, 'isotrack_ute_azulao_items', it.id),
+              { semProg: String(activeWeek) },
+              { merge: true }
+            );
+          });
+          await batch.commit();
+        }
+        showToast(`${pendingItems.length} pendência(s) puxada(s) para a Semana ${activeWeek}!`);
+      } catch (err) {
+        console.error('Erro ao puxar pendências:', err);
+        showToast('Atualizado localmente. Verifique a conexão para sincronizar.');
       }
-      showToast(`${pendingItems.length} pendência(s) puxada(s) para a Semana ${activeWeek}!`);
-    } catch (err) {
-      console.error('Erro ao puxar pendências:', err);
-      showToast('Atualizado localmente. Verifique a conexão para sincronizar.');
+    } else if (!effectiveOnline) {
+      setPendingQueue((prev) => [
+        ...prev,
+        ...pendingItems.map((it) => ({
+          logId: `PRG-${Date.now()}-${it.id}`,
+          itemId: it.id,
+          payload: { semProg: String(activeWeek) },
+        })),
+      ]);
+      showToast(`${pendingItems.length} pendência(s) na fila offline para sincronizar.`);
     }
   };
   const handleExportFullExcel = () => {
