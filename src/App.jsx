@@ -279,6 +279,7 @@ export default function App() {
               isolPct: Number(data.isolPct) || Number(data.pct) || 0,
               montPct: Number(data.montPct) || Number(data.pct) || 0,
               semProg: data.semProg || '',
+              semProgHistory: Array.isArray(data.semProgHistory) ? data.semProgHistory.map(String) : [],
               updatedBy: data.updatedBy || 'Nuvem Firebase',
               updatedAt: data.updatedAt || '-',
               team: data.team || '',
@@ -528,7 +529,11 @@ let reworkM2 = 0, reworkCount = 0;
   }, [items]);
 
  const weeklySummary = useMemo(() => {
-    const weekItems = items.filter((it) => String(it.semProg) === String(activeWeek));
+ const weekItems = items.filter(
+  (it) =>
+    String(it.semProg) === String(activeWeek) ||
+    (Array.isArray(it.semProgHistory) && it.semProgHistory.map(String).includes(String(activeWeek)))
+);
     const weekTagSet = new Set(weekItems.map((it) => String(it.tag || '').trim().toUpperCase()));
     const byTeamMap = new Map(), byAreaMap = new Map();
     let totalCompM = 0, execCompM = 0, doneItems = 0;
@@ -1376,43 +1381,59 @@ const handleCarryOverPrevWeek = async () => {
 
     const pendingIds = new Set(pendingItems.map((it) => it.id));
 
-    // Atualiza na tela imediatamente
-    setItems((prev) =>
-      prev.map((it) =>
-        pendingIds.has(it.id) ? { ...it, semProg: String(activeWeek) } : it
-      )
-    );
+   const prevWeekStr = String(Number(activeWeek) - 1);
+ const activeWeekStr = String(activeWeek);
 
-   // Atualiza no Firebase (Firestore) usando o mesmo padrão em lote do app
-    if (effectiveOnline && db) {
-      try {
-        for (let i = 0; i < pendingItems.length; i += 400) {
-          const batch = writeBatch(db);
-          pendingItems.slice(i, i + 400).forEach((it) => {
-            batch.set(
-              doc(db, 'isotrack_ute_azulao_items', it.id),
-              { semProg: String(activeWeek) },
-              { merge: true }
-            );
-          });
-          await batch.commit();
-        }
-        showToast(`${pendingItems.length} pendência(s) puxada(s) para a Semana ${activeWeek}!`);
-      } catch (err) {
-        console.error('Erro ao puxar pendências:', err);
-        showToast('Atualizado localmente. Verifique a conexão para sincronizar.');
-      }
-    } else if (!effectiveOnline) {
-      setPendingQueue((prev) => [
-        ...prev,
-        ...pendingItems.map((it) => ({
-          logId: `PRG-${Date.now()}-${it.id}`,
-          itemId: it.id,
-          payload: { semProg: String(activeWeek) },
-        })),
-      ]);
-      showToast(`${pendingItems.length} pendência(s) na fila offline para sincronizar.`);
-    }
+ const buildNextHistory = (it) => {
+   const base = Array.isArray(it.semProgHistory) ? it.semProgHistory.map(String) : [];
+   return Array.from(new Set([...base, prevWeekStr, activeWeekStr]));
+ };
+
+ // Atualiza na tela imediatamente
+ setItems((prev) =>
+   prev.map((it) =>
+     pendingIds.has(it.id)
+       ? { ...it, semProg: activeWeekStr, semProgHistory: buildNextHistory(it) }
+       : it
+   )
+ );
+
+ // Atualiza no Firebase (Firestore) usando o mesmo padrão em lote do app
+ if (effectiveOnline && db) {
+   try {
+     for (let i = 0; i < pendingItems.length; i += 400) {
+       const batch = writeBatch(db);
+       pendingItems.slice(i, i + 400).forEach((it) => {
+         batch.set(
+           doc(db, 'isotrack_ute_azulao_items', it.id),
+           {
+             semProg: activeWeekStr,
+             semProgHistory: buildNextHistory(it),
+           },
+           { merge: true }
+         );
+       });
+       await batch.commit();
+     }
+     showToast(`${pendingItems.length} pendência(s) puxada(s) para a Semana ${activeWeek} (histórico preservado)!`);
+   } catch (err) {
+     console.error('Erro ao puxar pendências:', err);
+     showToast('Atualizado localmente. Verifique a conexão para sincronizar.');
+   }
+ } else if (!effectiveOnline) {
+   setPendingQueue((prev) => [
+     ...prev,
+     ...pendingItems.map((it) => ({
+       logId: `PRG-${Date.now()}-${it.id}`,
+       itemId: it.id,
+       payload: {
+         semProg: activeWeekStr,
+         semProgHistory: buildNextHistory(it),
+       },
+     })),
+   ]);
+   showToast(`${pendingItems.length} pendência(s) na fila offline para sincronizar.`);
+ }
   };
   const handleExportFullExcel = () => {
     const resumoEap = eapBreakdown.map((p) => ({
