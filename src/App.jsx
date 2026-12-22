@@ -541,25 +541,22 @@ let reworkM2 = 0, reworkCount = 0;
       execCompM += (c * it.pct) / 100;
       if (it.pct >= 100) doneItems++;
 
-      const tk = it.team?.trim() || 'Sem Encarregado Definido';
-      const tc = byTeamMap.get(tk) || {
-        name: tk,
-        count: 0,
-        done: 0,
-        progM2: 0,
-        execM2: 0,
-        unschedM2: 0,
-        unschedCount: 0,
-        reworkM2: 0,
-        compM: 0,
-        dailyMap: new Map(),
-      };
-      tc.count++;
-      if (it.pct >= 100) tc.done++;
-      tc.progM2 += it.areaM2;
-     // tc.execM2 += execArea;
-      tc.compM += c;
-      byTeamMap.set(tk, tc);
+     // 1. Itens programados da semana
+    weekItems.forEach((it) => {
+      const execArea = (it.areaM2 * it.pct) / 100;
+      const c = Number(it.comp) || 0;
+      totalCompM += c;
+      execCompM += (c * it.pct) / 100;
+      if (it.pct >= 100) doneItems++;
+
+      const ak = it.area || 'Sem Área';
+      const ac = byAreaMap.get(ak) || { name: ak, count: 0, done: 0, progM2: 0, execM2: 0 };
+      ac.count++;
+      if (it.pct >= 100) ac.done++;
+      ac.progM2 += it.areaM2;
+      ac.execM2 += execArea;
+      byAreaMap.set(ak, ac);
+    });
 
       const ak = it.area || 'Sem Área';
       const ac = byAreaMap.get(ak) || { name: ak, count: 0, done: 0, progM2: 0, execM2: 0 };
@@ -579,7 +576,7 @@ let reworkM2 = 0, reworkCount = 0;
       const logWeek = diffDays >= 0 ? String(Math.floor(diffDays / 7) + 1) : null;
       if (String(logWeek) !== String(activeWeek)) return;
 
-      const tk = (log.team || log.user || 'Sem Encarregado Definido').trim();
+     const tk = (log.user || log.team || 'Sem Encarregado Definido').trim();
       const tc = byTeamMap.get(tk) || {
         name: tk,
         count: 0,
