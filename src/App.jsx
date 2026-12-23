@@ -188,7 +188,17 @@ export default function App() {
   const [filterType, setFilterType] = useState('TODOS');
   const [filterArea, setFilterArea] = useState('TODAS');
   const [filterStatus, setFilterStatus] = useState('PENDENTES');
-  const [activeWeek, setActiveWeek] = useState('146');
+ const [activeWeek, setActiveWeek] = useState(() => {
+    const saved = localStorage.getItem('isotrack_activeWeek');
+    if (saved) return saved;
+    const now = new Date();
+    const diffDays = Math.floor((now - new Date(2024, 2, 4)) / 86400000);
+    return diffDays >= 0 ? String(Math.floor(diffDays / 7) + 1) : '146';
+  });
+
+  useEffect(() => {
+    localStorage.setItem('isotrack_activeWeek', String(activeWeek));
+  }, [activeWeek]);
   const [visibleLimit, setVisibleLimit] = useState(50);
 
   // Modal de Lançamento Híbrido (Metros `m` <-> Porcentagem `%` Manual)
