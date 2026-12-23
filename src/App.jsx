@@ -554,16 +554,6 @@ let reworkM2 = 0, reworkCount = 0;
       ac.execM2 += execArea;
       byAreaMap.set(ak, ac);
     });
-
-      const ak = it.area || 'Sem Área';
-      const ac = byAreaMap.get(ak) || { name: ak, count: 0, done: 0, progM2: 0, execM2: 0 };
-      ac.count++;
-      if (it.pct >= 100) ac.done++;
-      ac.progM2 += it.areaM2;
-      ac.execM2 += execArea;
-      byAreaMap.set(ak, ac);
-    });
-
     // 2. Lançamentos do auditLogs na semana (Fora da Prog. + Histórico diário)
     (auditLogs || []).forEach((log) => {
       const datePart = String(log.fieldTime || '').split(' ')[0];
