@@ -538,14 +538,6 @@ let reworkM2 = 0, reworkCount = 0;
     const byTeamMap = new Map(), byAreaMap = new Map();
     let totalCompM = 0, execCompM = 0, doneItems = 0;
 
-    // 1. Itens programados da semana
-    weekItems.forEach((it) => {
-      const execArea = (it.areaM2 * it.pct) / 100;
-      const c = Number(it.comp) || 0;
-      totalCompM += c;
-      execCompM += (c * it.pct) / 100;
-      if (it.pct >= 100) doneItems++;
-
      // 1. Itens programados da semana
     weekItems.forEach((it) => {
       const execArea = (it.areaM2 * it.pct) / 100;
@@ -2256,8 +2248,23 @@ const handleCarryOverPrevWeek = async () => {
                     <Copy className="w-3.5 h-3.5" /> Copiar WhatsApp
                   </button>
                 </div>
-               {weeklySummary.byTeam.map((t) => {
+              {weeklySummary.byTeam.map((t) => {
   const isOpen = expandedTeam === t.name;
+
+  // Calcula o total de m² do dia vigente (Hoje)
+  const _d = new Date();
+  const _iso = `${_d.getFullYear()}-${String(_d.getMonth() + 1).padStart(2, '0')}-${String(_d.getDate()).padStart(2, '0')}`;
+  const _br = `${String(_d.getDate()).padStart(2, '0')}/${String(_d.getMonth() + 1).padStart(2, '0')}/${_d.getFullYear()}`;
+  const _todayObj = (t.daily || []).find((dy) => {
+    const dt = String(dy?.date || dy?.day || '');
+    return dt === _iso || dt === _br || dt.startsWith(_iso);
+  });
+  const todayM2 = _todayObj
+    ? (Array.isArray(_todayObj.logs)
+        ? _todayObj.logs.reduce((s, lg) => s + Number(lg.m2 || 0), 0)
+        : Number(_todayObj.m2 ?? _todayObj.totalM2 ?? 0))
+    : 0;
+
   return (
     <div key={t.name} className="rounded-xl bg-slate-950 border border-slate-800 overflow-hidden text-xs">
       <button
@@ -2276,6 +2283,9 @@ const handleCarryOverPrevWeek = async () => {
           </span>
         </div>
         <div className="flex items-center gap-3 font-black">
+          <span className="text-amber-400">
+            Hoje: {fmtNum(todayM2, 1)} m²
+          </span>
           <span className="text-emerald-400">
             Prog: {fmtNum(t.execM2, 1)} / {fmtNum(t.progM2, 1)} m²
           </span>
